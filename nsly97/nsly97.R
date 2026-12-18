@@ -309,3 +309,160 @@ corrplot(
   tl.srt = 45
 )
 
+## deal with all those darn NAs
+
+# Summary of key numeric variables
+num_vars <- c(
+  "income", "asvab_pct", "highest_parent_edu", "tv_hrs_wkend_1997",
+  "odds_pregnant", "pct_drunk_1997", "family_routines", "home_risk_idx", "birth_year"
+)
+
+summary(new_data[, num_vars])
+
+# Missing count per variable
+colSums(is.na(new_data[, c(num_vars, "highest_degree", "school_type", "sex", "race_eth", "region_age12")]))
+
+
+# A. Distribution of raw income vs. log(income)
+ggplot(categories %>% filter(!is.na(income)), aes(x = income)) +
+  geom_histogram(bins = 40, fill = "steelblue", color = "white") +
+  labs(title = "Distribution of Income", x = "Income ($)", y = "Count") +
+  theme_minimal()
+
+ggplot(categories %>% filter(!is.na(income)), aes(x = log(income))) +
+  geom_histogram(bins = 40, fill = "darkgreen", color = "white") +
+  labs(title = "Distribution of log(Income", x = "log(Income", y = "Count") +
+  theme_minimal()
+
+# B. Numeric predictors vs. income (check linearity with smooth + lm line)
+cont_long <- new_data %>%
+  select(income, asvab_pct, highest_parent_edu, tv_hrs_wkend_1997,
+         odds_pregnant, pct_drunk_1997, family_routines, home_risk_idx) %>%
+  pivot_longer(-income, names_to = "variable", values_to = "value") %>%
+  filter(!is.na(income), !is.na(value))
+
+ggplot(cont_long, aes(x = value, y = income)) +
+  geom_point(alpha = 0.08, size = 0.8) +
+  geom_smooth(method = "lm", color = "red", se = FALSE) +
+  facet_wrap(~ variable, scales = "free_x") +
+  labs(title = "Numeric Predictors vs. Income", x = NULL, y = "Income ($)") +
+  theme_minimal()
+
+### Delete drunk and pregnant cuz they unfortunately do nothing
+new_data <- new_data %>%
+  select(-any_of(c(
+    "pct_preg_1997",
+    "pct_get_someone_preg_1997",
+    "odds_pregnant",
+    "pct_drunk_1997"
+  )))
+
+new_data <- new_data %>%
+  select(-starts_with("SCH_TERM_"),
+         -any_of(c("sch_1997", "sch_2000", "sch_2002", "sch_2004", "sch_2006",
+                   "dad_edu", "mom_edu",
+                   "highest_deg_2021", "highest_deg_2023",
+                   "income_2021", "income_2023")))
+
+# run a new regression leaving out a bunch of stuff
+model2 <- lm(
+  income ~ highest_degree + highest_parent_edu + asvab_pct +
+    factor(school_type) + factor(sex) + factor(race_eth) +
+    factor(region_age12) + birth_year,
+  data = new_data,
+  na.action = na.omit
+)
+
+summary(model2)
+
+
+
+### DO LASSO
+library(glmnet)
+
+model2_df <- new_data %>%
+  select(
+    income, highest_degree, highest_parent_edu, asvab_pct,
+    school_type, sex, race_eth, region_age12, birth_year
+  ) %>%
+  na.omit()
+
+# 80/20 train/test split
+set.seed(123)
+train_idx <- sample(seq_len(nrow(model2_df)), size = floor(0.8 * nrow(model2_df)))
+train_df  <- model2_df[train_idx, ]
+test_df   <- model2_df[-train_idx, ]
+
+# Design matrices (drops intercept column since glmnet adds its own)
+formula2 <- income ~ highest_degree + highest_parent_edu + asvab_pct +
+  factor(school_type) + factor(sex) + factor(race_eth) +
+  factor(region_age12) + birth_year
+
+x_train <- model.matrix(formula2, data = train_df)[, -1]
+y_train <- train_df$income
+
+x_test  <- model.matrix(formula2, data = test_df)[, -1]
+y_test  <- test_df$income
+
+# Cross-validated Lasso
+cv_lasso <- cv.glmnet(x_train, y_train, alpha = 1, standardize = TRUE)
+
+# Coefficients kept at lambda.1se (simpler) and lambda.min (lowest CV error)
+coef(cv_lasso, s = "lambda.1se")
+coef(cv_lasso, s = "lambda.min")
+
+# Compare test RMSE against plain OLS (model2)
+lasso_pred <- as.numeric(predict(cv_lasso, s = "lambda.1se", newx = x_test))
+ols_fit    <- lm(formula2, data = train_df)
+ols_pred   <- predict(ols_fit, newdata = test_df)
+
+cat(
+  "Test RMSE — OLS:", round(sqrt(mean((y_test - ols_pred)^2)), 0),
+  "| Lasso (1se):", round(sqrt(mean((y_test - lasso_pred)^2)), 0), "\n"
+)
+
+
+# 2. Fit the final Lasso model at that lambda (swap in lambda.1se if you prefer simpler)
+best_lambda <- cv_lasso$lambda.min
+
+final_lasso <- glmnet(
+  x_train, y_train,
+  alpha = 1,
+  lambda = best_lambda,
+  standardize = TRUE
+)
+
+# See the coefficients (anything "." was shrunk to 0 and dropped)
+coef(final_lasso)
+
+# 3. Evaluate on the test set
+final_pred <- as.numeric(predict(final_lasso, newx = x_test))
+sqrt(mean((y_test - final_pred)^2))
+
+
+coefs <- coef(final_lasso)
+kept  <- rownames(coefs)[as.numeric(coefs) != 0]
+kept  # use these in lm(income ~ ..., data = train_df)
+
+ols_lasso <- lm(
+  income ~ highest_degree + highest_parent_edu + asvab_pct +
+    factor(school_type) + factor(sex) +
+    I(race_eth == 2) + I(race_eth == 4) +
+    I(region_age12 == 4) + birth_year,
+  data = train_df
+)
+
+summary(ols_lasso)
+
+## do log income instead
+
+# 2. Switch to log income (standard for wage regressions)
+ols_log <- lm(
+  log1p(income) ~ highest_degree + highest_parent_edu + asvab_pct +
+    factor(school_type) + factor(sex) +
+    I(race_eth == 2) + I(race_eth == 4) +
+    I(region_age12 == 4) + birth_year,
+  data = train_df
+)
+summary(ols_log)
+
