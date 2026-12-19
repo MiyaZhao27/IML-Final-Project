@@ -1,0 +1,574 @@
+```{python}
+# load packages
+
+# pip install pandas
+# pip install numpy
+# pip install matplotlib
+# pip install tqdm
+# pip install sklearn
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from tqdm import tqdm
+from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+import torch
+import torch.nn as nn
+```
+
+```{python}
+# load data
+d = pd.read_csv('nsly97/nsly97cleaned.csv')
+d.head()
+d.describe()
+d.info()
+```
+
+```{python}
+# data preparation
+df = d.dropna(subset = ['income']).copy()
+
+X = df.drop(columns=["id", "income", "sample_type"])
+y = df["income"]
+```
+
+```{python}
+# preprocessing
+
+# get categorical and numerical variables
+categorical = [
+    "sex",
+    "region_age12",
+    "race_eth",
+    "school_type",
+    "highest_degree",
+    "birth_month"
+]
+
+numerical = [
+    col for col in X.columns
+    if col not in categorical
+]
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+num_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="median")),
+    ("scaler", StandardScaler())
+])
+
+cat_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="constant",
+                              fill_value=-1)),
+    ("encoder", OneHotEncoder(handle_unknown="ignore",
+                              sparse_output=False))
+])
+
+preprocessor = ColumnTransformer([
+    ("num", num_pipeline, numerical),
+    ("cat", cat_pipeline, categorical)
+])
+
+X_train = preprocessor.fit_transform(X_train)
+X_test = preprocessor.transform(X_test)
+
+# also have y on log scale (helps with 0 income)
+y_train_log = np.log1p(y_train.to_numpy())
+
+X_train_t = torch.tensor(X_train, dtype=torch.float32)
+X_test_t = torch.tensor(X_test, dtype=torch.float32)
+
+y_train_t = torch.tensor(
+    y_train_log, dtype=torch.float32
+).reshape(-1, 1)
+```
+
+### Simple neural network
+
+Manually implemented with numpy (similar to examples in class)
+
+```{python}
+# define function and set random weights
+
+def relu(x):
+    return np.maximum(0, x)
+
+num_examples, num_features = X_train.shape
+H1 = 32
+
+np.random.seed(42)
+
+W1 = np.random.randn(num_features, H1) * np.sqrt(2/num_features)
+b1 = np.zeros((1, H1))
+
+W2 = np.random.randn(H1, 1) * np.sqrt(1/H1)
+b2 = np.zeros((1, 1))
+
+# Scale income
+Y = y_train.to_numpy().reshape(-1, 1) / 100000
+```
+
+```{python}
+# train model 
+step_size = 1e-2
+steps = 5000
+loss = []
+
+for i in tqdm(range(steps)):
+
+    # Forward pass
+    hidden_layer = relu(np.dot(X_train, W1) + b1)
+    Yhat = np.dot(hidden_layer, W2) + b2
+
+    current_loss = 0.5 * np.mean((Y - Yhat)**2)
+    loss.append(current_loss)
+
+    # Gradient of loss
+    dloss = (Yhat - Y) / num_examples
+
+    # Backpropagate to output layer
+    dW2 = np.dot(hidden_layer.T, dloss)
+    db2 = np.sum(dloss, axis=0, keepdims=True)
+
+    # Backpropagate to hidden layer
+    dhidden = np.dot(dloss, W2.T)
+    dhidden[hidden_layer <= 0] = 0
+
+    # Backpropagate to input layer
+    dW1 = np.dot(X_train.T, dhidden)
+    db1 = np.sum(dhidden, axis=0, keepdims=True)
+
+    # Gradient descent
+    W1 -= step_size * dW1
+    b1 -= step_size * db1
+    W2 -= step_size * dW2
+    b2 -= step_size * db2
+```
+
+```{python}
+# plot training loss
+plt.plot(loss)
+plt.xlabel("Gradient Step")
+plt.ylabel("Loss")
+plt.title("Training Loss")
+plt.show()
+```
+
+```{python}
+# evaluate on test set
+def predict(X):
+    hidden_layer = relu(np.dot(X, W1) + b1)
+    Yhat = np.dot(hidden_layer, W2) + b2
+
+    # Convert back to dollars
+    return Yhat.flatten() * 100000
+
+from sklearn.metrics import (
+    mean_squared_error,
+    mean_absolute_error,
+    r2_score
+)
+
+y_pred = predict(X_test)
+
+print("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred)))
+print("MAE:", mean_absolute_error(y_test, y_pred))
+print("R²:", r2_score(y_test, y_pred))
+
+```
+
+```{python}
+# comparison to normal linear regression 
+from sklearn.linear_model import LinearRegression
+
+lm = LinearRegression()
+lm.fit(X_train, y_train)
+
+y_pred_lm = lm.predict(X_test)
+
+print("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred_lm)))
+print("MAE:", mean_absolute_error(y_test, y_pred_lm))
+print("R²:", r2_score(y_test, y_pred_lm))
+
+# similar (and slightly higher) r2, so maybe most of the relationships are just linear
+```
+
+### Torch NN 
+
+Mostly similar (with minibatch training and adam optimizer)
+
+```{python}
+torch.manual_seed(42)
+
+model = nn.Sequential(
+    nn.Linear(X_train.shape[1], 32),
+    nn.ReLU(),
+    nn.Linear(32, 16),
+    nn.ReLU(),
+    nn.Linear(16, 1)
+)
+
+criterion = nn.MSELoss()
+optimizer = torch.optim.Adam(
+    model.parameters(), lr=0.001
+)
+```
+
+```{python}
+from torch.utils.data import TensorDataset, DataLoader
+
+train_dataset = TensorDataset(X_train_t, y_train_t)
+
+train_loader = DataLoader(
+    train_dataset,
+    batch_size=64,
+    shuffle=True
+)
+
+losses = []
+
+for epoch in range(100):
+    model.train()
+    epoch_loss = 0
+
+    for X_batch, y_batch in train_loader:
+        optimizer.zero_grad()
+
+        pred = model(X_batch)
+        loss = criterion(pred, y_batch)
+
+        loss.backward()
+        optimizer.step()
+
+        epoch_loss += loss.item() * len(X_batch)
+
+    epoch_loss /= len(train_dataset)
+    losses.append(epoch_loss)
+
+    if (epoch + 1) % 10 == 0:
+        print(f"Epoch {epoch+1}: Loss = {epoch_loss:.4f}")
+```
+
+```{python}
+import matplotlib.pyplot as plt
+
+plt.plot(losses)
+plt.xlabel("Epoch")
+plt.ylabel("Training Loss")
+plt.title("Neural Network Training Loss")
+plt.show()
+```
+
+```{python}
+from sklearn.metrics import (
+    mean_squared_error,
+    mean_absolute_error,
+    r2_score
+)
+
+model.eval()
+
+with torch.no_grad():
+    pred_log = model(X_test_t).numpy().flatten()
+
+pred_income = np.maximum(np.expm1(pred_log), 0)
+
+print("RMSE:", np.sqrt(mean_squared_error(y_test, pred_income)))
+print("MAE:", mean_absolute_error(y_test, pred_income))
+print("R²:", r2_score(y_test, pred_income))
+
+# worse than the simple NN and much worse than LR
+```
+
+### Gradient boosted tree
+
+```{python}
+# install package
+%pip install catboost
+```
+
+```{python}
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from catboost import CatBoostRegressor, Pool
+
+from sklearn.model_selection import (
+    train_test_split,
+    KFold,
+    ParameterSampler
+)
+
+from sklearn.metrics import (
+    mean_squared_error,
+    mean_absolute_error,
+    r2_score
+)
+
+from scipy.stats import loguniform, uniform
+from tqdm.auto import tqdm
+```
+
+```{python}
+#df = df.dropna(subset=["income"]).copy()
+
+X = df.drop(columns=["income", "id", "sample_type"])
+y = df["income"].astype(float)
+```
+
+```{python}
+categorical = [
+    "sex",
+    "region_age12",
+    "race_eth",
+    "school_type",
+    "highest_degree",
+    "birth_month"
+]
+
+numerical = [
+    col for col in X.columns
+    if col not in categorical
+]
+
+for col in categorical:
+    X[col] = X[col].astype("string").fillna("Missing").astype(str)
+
+for col in numerical:
+    X[col] = X[col].astype(float)
+```
+
+```{python}
+X_train_cb, X_test_cb, y_train_cb, y_test_cb = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=42
+)
+```
+
+```{python}
+param_dist = {
+    "depth": [3, 4, 5, 6, 7, 8],
+    "learning_rate": loguniform(0.01, 0.15),
+    "l2_leaf_reg": loguniform(1, 50),
+    "random_strength": loguniform(0.01, 10),
+    "bagging_temperature": uniform(0, 3),
+    "one_hot_max_size": [2, 5, 12]
+}
+
+param_list = list(ParameterSampler(
+    param_dist,
+    n_iter=25,
+    random_state=42
+)) 
+
+fixed_params = {
+    "loss_function": "RMSE",
+    "eval_metric": "RMSE",
+    "random_seed": 42,
+    "bootstrap_type": "Bayesian",
+    "verbose": False,
+    "allow_writing_files": False,
+    "thread_count": -1
+}
+```
+
+```{python}
+kfold = KFold(
+    n_splits=5,
+    shuffle=True,
+    random_state=42
+)
+
+results = []
+
+progress = tqdm(param_list, desc="Hyperparameter search")
+
+for params in progress:
+
+    oof_pred = np.zeros(len(y_train_cb))
+    best_iterations = []
+
+    for train_idx, val_idx in kfold.split(X_train_cb):
+
+        # Construct training and validation datasets
+        train_pool = Pool(
+            X_train_cb.iloc[train_idx],
+            y_train_cb.iloc[train_idx],
+            cat_features=categorical
+        )
+
+        val_pool = Pool(
+            X_train_cb.iloc[val_idx],
+            y_train_cb.iloc[val_idx],
+            cat_features=categorical
+        )
+
+        # Initialize model
+        model = CatBoostRegressor(
+            **fixed_params,
+            **params,
+            iterations=2000
+        )
+
+        # Train with early stopping
+        model.fit(
+            train_pool,
+            eval_set=val_pool,
+            early_stopping_rounds=100,
+            use_best_model=True
+        )
+
+        # Validation predictions
+        pred = model.predict(val_pool)
+        pred = np.maximum(pred, 0)
+
+        oof_pred[val_idx] = pred
+
+        best_iterations.append(model.tree_count_)
+
+    # Cross-validation performance
+    cv_rmse = np.sqrt(
+        mean_squared_error(y_train_cb, oof_pred)
+    )
+
+    cv_mae = mean_absolute_error(y_train_cb, oof_pred)
+    cv_r2 = r2_score(y_train_cb, oof_pred)
+
+    results.append({
+        "params": params,
+        "iterations": int(np.median(best_iterations)),
+        "RMSE": cv_rmse,
+        "MAE": cv_mae,
+        "R2": cv_r2
+    })
+
+    progress.set_postfix(
+        RMSE=round(cv_rmse),
+        R2=round(cv_r2, 4)
+    )
+```
+
+```{python}
+cv_results = pd.DataFrame(results).sort_values("RMSE")
+
+print(cv_results[["iterations", "RMSE", "MAE", "R2"]].head(10))
+```
+
+```{python}
+best = cv_results.iloc[0]
+
+best_params = best["params"]
+best_iterations = int(best["iterations"])
+
+print("Best parameters:")
+print(best_params)
+
+print("\nBest number of trees:", best_iterations)
+print("Cross-validation RMSE:", best["RMSE"])
+print("Cross-validation R2:", best["R2"])
+```
+
+```{python}
+train_pool = Pool(
+    X_train_cb,
+    y_train_cb,
+    cat_features=categorical
+)
+
+test_pool = Pool(
+    X_test_cb,
+    y_test_cb,
+    cat_features=categorical
+)
+
+cb_model = CatBoostRegressor(
+    **fixed_params,
+    **best_params,
+    iterations=best_iterations
+)
+
+cb_model.fit(train_pool)
+```
+
+```{python}
+y_pred_cb = np.maximum(cb_model.predict(test_pool), 0)
+
+rmse_cb = np.sqrt(
+    mean_squared_error(y_test_cb, y_pred_cb)
+)
+
+mae_cb = mean_absolute_error(y_test_cb, y_pred_cb)
+r2_cb = r2_score(y_test_cb, y_pred_cb)
+
+print(f"RMSE: ${rmse_cb:,.2f}")
+print(f"MAE:  ${mae_cb:,.2f}")
+print(f"R²:   {r2_cb:.4f}")
+```
+
+```{python}
+comparison = pd.DataFrame({
+    "Model": [
+        "Linear Regression",
+        "Neural Network",
+        "CatBoost"
+    ],
+    "R2": [
+        0.202,
+        0.19347674416263272,
+        r2_cb
+    ]
+})
+
+print(comparison)
+
+comparison.plot.bar(
+    x="Model",
+    y="R2",
+    legend=False,
+    rot=0
+)
+
+plt.ylabel("Test R²")
+plt.title("Model Performance Comparison")
+plt.show()
+```
+
+```{python}
+plt.figure(figsize=(7, 7))
+
+plt.scatter(
+    y_test_cb,
+    y_pred_cb,
+    alpha=0.3
+)
+
+lim = max(y_test_cb.max(), y_pred_cb.max())
+
+plt.plot([0, lim], [0, lim], "r--")
+
+plt.xlabel("Actual Income ($)")
+plt.ylabel("Predicted Income ($)")
+plt.title("CatBoost: Actual vs. Predicted Income")
+plt.show()
+```
+
+```{python}
+residuals = y_test_cb - y_pred_cb
+
+plt.scatter(y_pred_cb, residuals, alpha=0.3)
+plt.axhline(0, color="red", linestyle="--")
+
+plt.xlabel("Predicted Income ($)")
+plt.ylabel("Residual ($)")
+plt.title("CatBoost Residuals")
+plt.show()
+```

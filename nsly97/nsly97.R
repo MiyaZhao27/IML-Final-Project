@@ -3,7 +3,8 @@ library(dplyr)
 library(ggplot2)
 
 # 1. Load raw data and assign reference-number names
-new_data <- read.table('~/Documents/IML-Final-Project/nsly97/nsly97.dat', sep = ' ')
+#new_data <- read.table('~/Documents/IML-Final-Project/nsly97/nsly97.dat', sep = ' ')
+new_data = read.table('nsly97/nsly97.dat', sep = ' ')
 names(new_data) <- c(
   'E5021710', 'E5022010', 'E5022210', 'E5022410', 'E5022610',
   'R0000100', 'R0074500', 'R0514100', 'R0514200', 'R0514300',
@@ -465,4 +466,8 @@ ols_log <- lm(
   data = train_df
 )
 summary(ols_log)
+
+
+# saving csv
+write.csv(new_data, "nsly97/nsly97cleaned.csv", row.names = FALSE)
 
