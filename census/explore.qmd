@@ -1,0 +1,210 @@
+```{python}
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+d_all = pd.concat(datasets.values(), ignore_index=True)
+
+d_all.head()
+d = d_all.copy()
+
+years = [2005, 2010, 2015, 2019, 2024]
+
+# Educational attainment
+edu_old = {
+    **dict.fromkeys(range(1, 9), "Below high school"),
+    9: "High school",
+    10: "Some college",
+    11: "Some college",
+    12: "Associate's",
+    13: "Bachelor's",
+    14: "Master's",
+    15: "Professional",
+    16: "Doctorate"
+}
+
+edu_new = {
+    **dict.fromkeys(range(1, 16), "Below high school"),
+    16: "High school",
+    17: "High school",
+    18: "Some college",
+    19: "Some college",
+    20: "Associate's",
+    21: "Bachelor's",
+    22: "Master's",
+    23: "Professional",
+    24: "Doctorate"
+}
+
+d["education"] = d["SCHL"].map(edu_new)
+
+mask = d["year"] == 2005
+d.loc[mask, "education"] = d.loc[mask, "SCHL"].map(edu_old)
+
+# Sex
+d["sex"] = d["SEX"].map({
+    1: "Male", 2: "Female"
+})
+
+# Race
+d["race"] = d["RAC1P"].map({
+    1: "White",
+    2: "Black",
+    3: "American Indian / Alaska Native",
+    4: "American Indian / Alaska Native",
+    5: "American Indian / Alaska Native",
+    6: "Asian",
+    7: "Pacific Islander",
+    8: "Other",
+    9: "Multiracial"
+})
+
+# Ethnicity
+d["ethnicity"] = pd.Series(index=d.index, dtype="object")
+d.loc[d["HISP"] == 1, "ethnicity"] = "Non-Hispanic"
+d.loc[d["HISP"] > 1, "ethnicity"] = "Hispanic"
+
+# Region
+d["region"] = d["REGION"].map({
+    1: "Northeast",
+    2: "Midwest",
+    3: "South",
+    4: "West"
+})
+
+# Quarter of birth
+d["birth_quarter"] = d["QTRBIR"].map({
+    1: "Jan–Mar",
+    2: "Apr–Jun",
+    3: "Jul–Sep",
+    4: "Oct–Dec"
+})
+
+# School type
+d["school_type"] = d["SCH"].map({
+    2: "Public",
+    3: "Private"
+})
+```
+
+
+```{python}
+def weighted_distribution(df, variable):
+
+    counts = (
+        df.dropna(subset=[variable, "PWGTP"])
+        .groupby(["year", variable], observed=True)["PWGTP"]
+        .sum()
+        .unstack(fill_value=0)
+    )
+
+    proportions = counts.div(counts.sum(axis=1), axis=0)
+
+    return proportions * 100
+```
+
+```{python}
+adults = d[d["AGEP"].between(25, 64)]
+children = d[d["AGEP"].between(5, 17)]
+
+features = {
+    "education": ("Educational attainment", adults),
+    "sex": ("Sex", adults),
+    "race": ("Race", adults),
+    "ethnicity": ("Ethnicity", adults),
+    "region": ("Region of residence", adults),
+    "school_type": ("School type", children)
+}
+
+fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+
+for ax, (variable, (title, subset)) in zip(
+    axes.flatten(), features.items()
+):
+
+    dist = weighted_distribution(subset, variable)
+
+    dist.plot(
+        ax=ax,
+        marker="o",
+        linewidth=2
+    )
+
+    ax.set_title(title)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Population (%)")
+    ax.set_xticks(years)
+    ax.grid(alpha=0.2)
+    ax.legend(fontsize=8)
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+
+features = {
+    "education": "Educational attainment",
+    "race": "Race",
+    "ethnicity": "Ethnicity",
+    "region": "Region of residence"
+}
+
+for ax, (variable, title) in zip(
+    axes.flatten(), features.items()
+):
+
+    dist = weighted_distribution(adults, variable)
+
+    dist.plot(
+        kind="bar",
+        stacked=True,
+        ax=ax,
+        colormap="tab20",
+        width=0.7
+    )
+
+    ax.set_title(title)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Population (%)")
+    ax.set_ylim(0, 100)
+    ax.tick_params(axis="x", rotation=0)
+    ax.legend(
+        bbox_to_anchor=(1.02, 1),
+        loc="upper left",
+        fontsize=8
+    )
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+edu_dist = weighted_distribution(adults, "education")
+
+higher_edu = [
+    "Bachelor's",
+    "Master's",
+    "Professional",
+    "Doctorate"
+]
+
+edu_dist["Bachelor's or higher"] = edu_dist[higher_edu].sum(axis=1)
+
+edu_dist[
+    higher_edu + ["Bachelor's or higher"]
+].plot(
+    figsize=(10, 6),
+    marker="o",
+    linewidth=2
+)
+
+plt.title("Trends in Higher Educational Attainment")
+plt.xlabel("Year")
+plt.ylabel("Population (%)")
+plt.xticks(years)
+plt.grid(alpha=0.2)
+plt.tight_layout()
+plt.show()
+```

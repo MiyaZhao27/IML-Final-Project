@@ -1,0 +1,96 @@
+```{python}
+# import packages
+# pip install requests
+
+import pandas as pd
+import requests
+
+```
+
+```{python}
+years = [2005, 2010, 2015, 2019, 2024]
+datasets = {}
+
+variables = [
+    # Demographics
+    "SEX", "AGEP", "QTRBIR", "RAC1P", "HISP",
+    "NATIVITY", "ANC",
+
+    # Geography
+    "REGION", "DIVISION", "STATE", "POBP",
+
+    # Education
+    "SCHL", "SCH", "SCHG", "FOD1P",
+
+    # Family environment
+    "HINCP", "FINCP", "POVPIP", "ESP", "HHT",
+    "NPF", "FS", "MULTG", "ACCESSINET",
+
+    # Income
+    "PINCP", "PERNP", "WAGP", "ADJINC",
+
+    # Household identification
+    "SERIALNO", "SPORDER", "RELSHIPP",
+
+    # Survey weight
+    "PWGTP"
+]
+
+for year in years:
+
+    url = f"https://api.census.gov/data/{year}/acs/acs1/pums"
+
+    # Check which variables are available for this year
+    metadata = requests.get(f"{url}/variables.json")
+    metadata.raise_for_status()
+
+    available = metadata.json()["variables"]
+
+    selected = [v for v in variables if v in available]
+    missing = [v for v in variables if v not in available]
+
+    print(f"{year} unavailable variables: {missing}")
+
+    # Request data
+    params = {
+        "get": ",".join(selected),
+        "key": "1d86ec3aa929ec020ce0e82a9d45935d7b700052"
+    }
+
+    response = requests.get(url, params=params, timeout=300)
+    response.raise_for_status()
+
+    data = response.json()
+    df = pd.DataFrame(data[1:], columns=data[0])
+
+    # Preserve household identifiers as strings
+    for col in df.columns:
+        if col != "SERIALNO":
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    df["year"] = year
+    datasets[year] = df
+
+    print(f"{year}: {df.shape}")
+```
+
+```{python}
+d2005 = datasets[2005]
+d2010 = datasets[2010]
+d2015 = datasets[2015]
+d2019 = datasets[2019]
+d2024 = datasets[2024]
+```
+
+```{python}
+d_all = pd.concat(datasets.values(), ignore_index=True)
+
+d_all.head()
+```
+
+```{python}
+for year, df in datasets.items():
+    df.to_csv(f"acs_{year}.csv", index=False)
+
+d_all.to_csv("acs_all_years.csv", index=False)
+```
