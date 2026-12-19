@@ -1,12 +1,15 @@
 ```{python}
 # load packages
 
-# pip install pandas
-# pip install numpy
-# pip install matplotlib
-# pip install tqdm
-# pip install sklearn
-# %pip install catboost
+# for eleanor to load stuff
+# reticulate::use_python("/usr/local/bin/python3", required = TRUE)
+ #pip install pandas
+ #pip install numpy
+ #pip install matplotlib
+ #pip install tqdm
+ #pip install sklearn
+ #%pip install catboost
+ #setwd("Documents/IML-Final-Project")
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -23,6 +26,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm.auto import tqdm
+from sklearn.linear_model import LassoCV
 ```
 
 ```{python}
@@ -181,7 +185,7 @@ print("MAE:", mean_absolute_error(y_test, y_pred))
 print("R²:", r2_score(y_test, y_pred))
 
 ```
-
+### Linear Regression
 ```{python}
 # comparison to normal linear regression 
 from sklearn.linear_model import LinearRegression
@@ -197,6 +201,33 @@ print("R²:", r2_score(y_test, y_pred_lm))
 
 # similar (and slightly higher) r2, so maybe most of the relationships are just linear
 ```
+
+### Linear Regression with LASSO
+```{python}
+### Lasso Regression
+
+lasso_feature_names = preprocessor.get_feature_names_out()
+
+lasso_cv = LassoCV(cv=10, random_state=42, max_iter=10000)
+lasso_cv.fit(X_train, y_train)
+
+y_pred_lasso = lasso_cv.predict(X_test)
+
+print(f"Best alpha: {lasso_cv.alpha_:.2f}")
+print("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred_lasso)))
+print("MAE:", mean_absolute_error(y_test, y_pred_lasso))
+print("R²:", r2_score(y_test, y_pred_lasso))
+
+lasso_coefs = pd.Series(lasso_cv.coef_, index=lasso_feature_names)
+print("\nKept features:", (lasso_coefs != 0).sum(), "of", len(lasso_coefs))
+print("Dropped features:", lasso_coefs[lasso_coefs == 0].index.tolist())
+print("\nNon-zero coefficients:")
+print(lasso_coefs[lasso_coefs != 0].sort_values(key=abs, ascending=False).round(2))
+
+r2_lasso = r2_score(y_test, y_pred_lasso)
+```
+
+
 
 ### Torch NN
 
@@ -482,11 +513,13 @@ print(f"R²:   {r2_cb:.4f}")
 comparison = pd.DataFrame({
     "Model": [
         "Linear Regression",
+        "Lasso LR",
         "Neural Network",
         "CatBoost"
     ],
     "R2": [
         0.202,
+        r2_lasso,
         0.19347674416263272,
         r2_cb
     ]
@@ -564,6 +597,7 @@ def predict_all(X_raw):
 
     return {
         "Linear Regression": lm.predict(X_processed),
+        "LASSO LR": lasso_cv.predict(X_processed),
         "Neural Network": predict(X_processed),
         "CatBoost": np.maximum(cb_model.predict(X_cb), 0)
     }
@@ -638,6 +672,7 @@ print(importance_summary.round(4))
 ```{python}
 model_cols = [
     "Linear Regression",
+    "LASSO LR",
     "Neural Network",
     "CatBoost"
 ]

@@ -3,7 +3,7 @@ library(dplyr)
 library(ggplot2)
 
 # 1. Load raw data and assign reference-number names
-#new_data <- read.table('~/Documents/IML-Final-Project/nsly97/nsly97.dat', sep = ' ')
+new_data <- read.table('~/Documents/IML-Final-Project/nsly97/nsly97.dat', sep = ' ')
 new_data = read.table('nsly97/nsly97.dat', sep = ' ')
 names(new_data) <- c(
   'E5021710', 'E5022010', 'E5022210', 'E5022410', 'E5022610',
@@ -375,99 +375,3 @@ model2 <- lm(
 )
 
 summary(model2)
-
-
-
-### DO LASSO
-library(glmnet)
-
-model2_df <- new_data %>%
-  select(
-    income, highest_degree, highest_parent_edu, asvab_pct,
-    school_type, sex, race_eth, region_age12, birth_year
-  ) %>%
-  na.omit()
-
-# 80/20 train/test split
-set.seed(123)
-train_idx <- sample(seq_len(nrow(model2_df)), size = floor(0.8 * nrow(model2_df)))
-train_df  <- model2_df[train_idx, ]
-test_df   <- model2_df[-train_idx, ]
-
-# Design matrices (drops intercept column since glmnet adds its own)
-formula2 <- income ~ highest_degree + highest_parent_edu + asvab_pct +
-  factor(school_type) + factor(sex) + factor(race_eth) +
-  factor(region_age12) + birth_year
-
-x_train <- model.matrix(formula2, data = train_df)[, -1]
-y_train <- train_df$income
-
-x_test  <- model.matrix(formula2, data = test_df)[, -1]
-y_test  <- test_df$income
-
-# Cross-validated Lasso
-cv_lasso <- cv.glmnet(x_train, y_train, alpha = 1, standardize = TRUE)
-
-# Coefficients kept at lambda.1se (simpler) and lambda.min (lowest CV error)
-coef(cv_lasso, s = "lambda.1se")
-coef(cv_lasso, s = "lambda.min")
-
-# Compare test RMSE against plain OLS (model2)
-lasso_pred <- as.numeric(predict(cv_lasso, s = "lambda.1se", newx = x_test))
-ols_fit    <- lm(formula2, data = train_df)
-ols_pred   <- predict(ols_fit, newdata = test_df)
-
-cat(
-  "Test RMSE — OLS:", round(sqrt(mean((y_test - ols_pred)^2)), 0),
-  "| Lasso (1se):", round(sqrt(mean((y_test - lasso_pred)^2)), 0), "\n"
-)
-
-
-# 2. Fit the final Lasso model at that lambda (swap in lambda.1se if you prefer simpler)
-best_lambda <- cv_lasso$lambda.min
-
-final_lasso <- glmnet(
-  x_train, y_train,
-  alpha = 1,
-  lambda = best_lambda,
-  standardize = TRUE
-)
-
-# See the coefficients (anything "." was shrunk to 0 and dropped)
-coef(final_lasso)
-
-# 3. Evaluate on the test set
-final_pred <- as.numeric(predict(final_lasso, newx = x_test))
-sqrt(mean((y_test - final_pred)^2))
-
-
-coefs <- coef(final_lasso)
-kept  <- rownames(coefs)[as.numeric(coefs) != 0]
-kept  # use these in lm(income ~ ..., data = train_df)
-
-ols_lasso <- lm(
-  income ~ highest_degree + highest_parent_edu + asvab_pct +
-    factor(school_type) + factor(sex) +
-    I(race_eth == 2) + I(race_eth == 4) +
-    I(region_age12 == 4) + birth_year,
-  data = train_df
-)
-
-summary(ols_lasso)
-
-## do log income instead
-
-# 2. Switch to log income (standard for wage regressions)
-ols_log <- lm(
-  log1p(income) ~ highest_degree + highest_parent_edu + asvab_pct +
-    factor(school_type) + factor(sex) +
-    I(race_eth == 2) + I(race_eth == 4) +
-    I(region_age12 == 4) + birth_year,
-  data = train_df
-)
-summary(ols_log)
-
-
-# saving csv
-write.csv(new_data, "nsly97/nsly97cleaned.csv", row.names = FALSE)
-
