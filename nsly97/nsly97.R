@@ -4,7 +4,7 @@ library(ggplot2)
 
 # 1. Load raw data and assign reference-number names
 #new_data <- read.table('~/Documents/IML-Final-Project/nsly97/nsly97.dat', sep = ' ')
-new_data = read.table('nsly97/nsly97.dat', sep = ' ')
+new_data = read.table('nsly97.dat', sep = ' ')
 names(new_data) <- c(
   'E5021710', 'E5022010', 'E5022210', 'E5022410', 'E5022610',
   'R0000100', 'R0074500', 'R0514100', 'R0514200', 'R0514300',
@@ -375,3 +375,75 @@ model2 <- lm(
 )
 
 summary(model2)
+# Merge in num_kids, asvab_math, major_pre2010, and major_post2010
+# Merge in num_kids, asvab_math, and ONE unified college_major (1997–2023)
+extra <- read.csv("default.csv")
+
+# 1. Total biological kids (-4 Valid Skip = 0 kids, not NA)
+extra$num_kids <- ifelse(extra$Z9085400 == -4, 0, extra$Z9085400)
+extra$num_kids[extra$num_kids %in% c(-1, -2, -3, -5)] <- NA
+
+# 2. ASVAB Math Knowledge ability score (combine POS & NEG, 3 implied decimals)
+pos <- ifelse(extra$R9706000 %in% c(-1, -2, -3, -4, -5), NA, extra$R9706000)
+neg <- ifelse(extra$R9707200 %in% c(-1, -2, -3, -4, -5), NA, -extra$R9707200)
+extra$asvab_math <- dplyr::coalesce(pos, neg) / 1000
+
+# 3. Map pre-2010 pick list & 2010–2023 CIP codes to unified broad majors
+map_pre2010 <- function(x) {
+  dplyr::case_when(
+    x %in% c(7, 11, 37)                               ~ "Business",
+    x %in% c(22, 23, 27, 29, 30, 36)                  ~ "Health",
+    x %in% c(9, 13, 42)                               ~ "Engineering_CS",
+    x %in% c(1, 6, 21, 25, 48)                        ~ "Science_Math",
+    x == 12                                           ~ "Education",
+    x %in% c(2, 3, 5, 10, 15, 26, 31, 32, 40, 41, 43, 44) ~ "Social_Sciences",
+    x %in% c(8, 14, 16, 17, 18, 24, 33)               ~ "Humanities_Arts",
+    x %in% c(28, 46, 47)                              ~ "Law_Protective",
+    x %in% c(4, 19, 39, 45)                           ~ "Trades_Applied",
+    x %in% c(20, 38, 99)                              ~ "Other",
+    TRUE                                              ~ NA_character_  # 0=undeclared, 999=uncodable, -1..-5=missing
+  )
+}
+
+map_post2010 <- function(x) {
+  dplyr::case_when(
+    x == 52                                           ~ "Business",
+    x %in% c(34, 51, 60, 61)                          ~ "Health",
+    x %in% c(10, 11, 14, 15, 29)                      ~ "Engineering_CS",
+    x %in% c(1, 3, 26, 27, 40, 41)                    ~ "Science_Math",
+    x == 13                                           ~ "Education",
+    x %in% c(5, 42, 44, 45)                           ~ "Social_Sciences",
+    x %in% c(9, 16, 23, 24, 25, 38, 39, 50, 54)       ~ "Humanities_Arts",
+    x %in% c(22, 43)                                  ~ "Law_Protective",
+    x %in% c(4, 12, 19, 31, 46, 47, 48, 49)           ~ "Trades_Applied",
+    x %in% c(28, 30, 35, 36, 53)                      ~ "Other",
+    TRUE                                              ~ NA_character_  # 999=uncodable, -1..-5=missing
+  )
+}
+
+non_major <- c("R0000100", "R9706000", "R9707200", "Z9085400", "num_kids", "asvab_math")
+idx_2010  <- which(names(extra) == "T5479300")
+pre_cols  <- setdiff(names(extra)[2:(idx_2010 - 1)], non_major)
+post_cols <- setdiff(names(extra)[idx_2010:ncol(extra)], non_major)
+
+pre_mapped  <- lapply(extra[pre_cols],  map_pre2010)
+post_mapped <- lapply(extra[post_cols], map_post2010)
+
+# Pick the most recent valid major (2023 -> 2010 -> 2009 -> 1997)
+extra$college_major <- do.call(dplyr::coalesce, rev(c(pre_mapped, post_mapped)))
+
+# 4. Merge onto new_data & save
+new_data <- new_data %>%
+  left_join(
+    extra %>% select(id = R0000100, num_kids, asvab_math, college_major),
+    by = "id"
+  )
+
+write.csv(new_data, "nsly97cleaned.csv", row.names = FALSE)
+
+# Quick check
+table(new_data$college_major, useNA = "ifany")
+
+
+write.csv(new_data, "nsly97cleaned.csv", row.names = FALSE)
+

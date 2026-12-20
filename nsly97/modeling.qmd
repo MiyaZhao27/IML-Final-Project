@@ -31,7 +31,7 @@ from tqdm.auto import tqdm
 
 ```{python}
 # load data
-d = pd.read_csv('nsly97/nsly97cleaned.csv')
+d = pd.read_csv('nsly97cleaned.csv')
 d.head()
 d.describe()
 d.info()
@@ -55,13 +55,17 @@ categorical = [
     "race_eth",
     "school_type",
     "highest_degree",
-    "birth_month"
+    "birth_month",
+    "college_major"
 ]
 
 numerical = [
     col for col in X.columns
     if col not in categorical
 ]
+
+for col in categorical:
+    X[col] = X[col].astype("string").fillna("Missing").astype(str)
 
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.2, random_state=42
@@ -74,7 +78,7 @@ num_pipeline = Pipeline([
 
 cat_pipeline = Pipeline([
     ("imputer", SimpleImputer(strategy="constant",
-                              fill_value=-1)),
+                              fill_value="Missing")),
     ("encoder", OneHotEncoder(handle_unknown="ignore",
                               sparse_output=False))
 ])
@@ -326,7 +330,8 @@ categorical = [
     "race_eth",
     "school_type",
     "highest_degree",
-    "birth_month"
+    "birth_month",
+    "college_major"
 ]
 
 numerical = [
@@ -519,11 +524,12 @@ comparison = pd.DataFrame({
         "CatBoost"
     ],
     "R2": [
-        0.202,
+        r2_score(y_test, y_pred_lm),
         r2_lasso,
-        0.19347674416263272,
+        r2_score(y_test, y_pred),
         r2_cb
     ]
+
 })
 
 print(comparison)
@@ -586,10 +592,6 @@ assert y_test.index.equals(y_test_cb.index)
 
 def predict_all(X_raw):
 
-    # Preprocessing for linear regression and NN
-    X_processed = preprocessor.transform(X_raw)
-
-    # Preprocessing for CatBoost
     X_cb = X_raw.copy()
 
     for col in categorical:
@@ -597,6 +599,8 @@ def predict_all(X_raw):
 
     for col in numerical:
         X_cb[col] = X_cb[col].astype(float)
+
+    X_processed = preprocessor.transform(X_cb)
 
     return {
         "Linear Regression": lm.predict(X_processed),
@@ -708,3 +712,4 @@ rank_summary = rank_summary.sort_values("Average Rank")
 
 print(rank_summary.round(2))
 ```
+
