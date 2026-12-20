@@ -1,0 +1,9 @@
+---
+title: "S&DS 365 Final Project"
+author: Eleanor Ohm, Annie Ye, Miya Zhao
+format: pdf
+number-sections: true
+documentclass: article
+---
+
+# Problem Statement

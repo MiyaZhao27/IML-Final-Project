@@ -287,6 +287,7 @@ for epoch in range(100):
 ```{python}
 import matplotlib.pyplot as plt
 
+plt.figure(figsize=(7, 7))
 plt.plot(losses)
 plt.xlabel("Epoch")
 plt.ylabel("Training Loss")
@@ -560,6 +561,8 @@ plt.show()
 
 ```{python}
 residuals = y_test_cb - y_pred_cb
+
+plt.figure(figsize=(7, 7))
 
 plt.scatter(y_pred_cb, residuals, alpha=0.3)
 plt.axhline(0, color="red", linestyle="--")
