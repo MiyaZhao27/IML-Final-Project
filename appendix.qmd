@@ -1163,7 +1163,7 @@ pd.DataFrame(results).set_index("model").round(3)
 ```
 
 ```{python}
-# How cross-validation chose the Lasso penalty
+# How cross-image.pngvalidation chose the Lasso penalty
 lm = lasso.named_steps["model"]
 alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
 mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
