@@ -12,6 +12,12 @@ Although income is often utilized a generalized measure of individual effort and
 
 # Data
 
+This study uses the NSLY97 dataset to understand factors influencing future earnings and the United States Census Bureau's American Community Survey (ACS) 1-year estimates Public Use Microdata Sample (PUMS).
+
+NSLY97 is a national longitudinal survey of a representative sample of 8984 men and women living in the United States born between 1980 and 1984. The survey began in 1997, when participants were between the ages of 12 and 16, and conducted interviews annually and biannually since then. The interviews focused on collecting extensive information on the participants' labor market behavior and educational experiences, while also understanding their family and community backgrounds to understand the impact of these environmental factors. The study focuses on determining how youth experiences impact career.
+
+The ACS 1-year PUMS data is a anonymous sample of the annual US Census Bureau data, representing about \~1% of the US population. It contains demographic, geographic, educational, family-level/household, and income information, and much more. Only PUMS data from ***2005 to 2024*** was used, selecting only variables with potential relevance for predicting income.
+
 # Methodology
 
 # Results
