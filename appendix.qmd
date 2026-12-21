@@ -1443,6 +1443,5 @@ forecast_table.apply(lambda c: c.map(lambda v: f"{v:+.1%}" if isinstance(v, floa
 
 # 6. Comparing NLSY97 and ACS 1-Year PUMS
 
-![](model_results/nlsy_vs_acs_income.png){#fig-nlsy-acs-income}
+![](nsly97/Two_Lasso_Compare.png){#fig-nlsy-acs fig-alt="Lasso variable importance in NLSY97 compared with ACS 2023"}
 
-![](model_results/nlsy_vs_acs_coefs.png){#fig-nlsy-acs-coefs}
