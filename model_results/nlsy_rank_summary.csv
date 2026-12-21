@@ -1,0 +1,14 @@
+Feature,Linear Regression,LASSO LR,Neural Network,CatBoost,Average Rank
+highest_degree,1.0,1.0,1.0,1.0,1.0
+sex,2.0,2.0,2.0,2.0,2.0
+college_major,3.0,3.0,3.0,3.0,3.0
+asvab_math,4.0,4.0,4.0,5.0,4.25
+asvab_pct,5.0,5.0,6.0,6.0,5.5
+num_kids,7.0,8.0,7.0,4.0,6.5
+highest_parent_edu,8.0,7.0,8.0,7.0,7.5
+race_eth,6.0,6.0,11.0,8.0,7.75
+home_risk_idx,9.0,9.0,5.0,9.0,8.0
+tv_hrs_wkend_1997,10.0,10.0,9.0,11.0,10.0
+family_routines,12.0,11.0,10.0,10.0,10.75
+school_type,11.0,13.0,13.0,12.0,12.25
+birth_year,13.0,12.0,12.0,13.0,12.5

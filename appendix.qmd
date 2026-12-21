@@ -59,6 +59,7 @@ times = plt.FuncFormatter(lambda v, _: f"{v:.2f}")
 ```
 
 ```{python}
+#| include: false
 # ---- CPI-U for inflation: FRED, or built-in BLS annual averages if FRED refuses ----
 CPI_U_ANNUAL = {   # BLS series CUUR0000SA0, annual averages, 1982-84 = 100
     2004: 188.9, 2005: 195.3, 2006: 201.6, 2007: 207.342, 2008: 215.303, 2009: 214.537,
@@ -83,14 +84,17 @@ cpi = load_cpi()
 ```
 
 ```{python}
+#| include: false
 # ---- Load the ACS years (only the columns used here) ----
 ACS_COLS = ["SERIALNO", "SPORDER", "year", "PWGTP", "WGTP", "SEX", "AGEP", "RAC1P", "HISP", "POBP",
             "SCHL", "ESR", "WKHP", "WKW", "WKWN", "PERNP", "WAGP", "HINCP", "ADJINC", "ADJUST",
             "TEN", "HUPAC", "occ_code"]
 files = {int(m[1]): f for f in DATA_DIR.glob("acs_*.parquet")
          if (m := re.fullmatch(r"acs_(\d{4})\.parquet", f.name)) and int(m[1]) in YEARS}
-d = pd.concat([pd.read_parquet(files[y], columns=[c for c in ACS_COLS if c in pq.read_schema(files[y]).names])
-               for y in sorted(files)], ignore_index=True)
+d = pd.concat([
+    pq.read_table(files[y], columns=[c for c in ACS_COLS if c in pq.read_schema(files[y]).names]).to_pandas()
+    for y in sorted(files)
+], ignore_index=True)
 d["year"] = d["year"].astype(int)
 print("ACS years loaded:", [int(y) for y in sorted(files)])
 ```
@@ -203,14 +207,178 @@ def occ_name(code):
 ```
 
 # 1. NLSY97 Exploration & Analysis
+```{r}
+#| message: false
+#| warning: false
+library(tidyverse)
+library(corrplot)
 
+new_data <- read.csv("nsly97/nsly97cleaned.csv")
+```
 
+## 1.1 Missing Values & Summary
 
-# 2. ACS PUMS Exploration
+First, we handled missing data, which was very prevalent in many of the columns.
+```{r}
+num_vars <- c(
+  "income", "asvab_pct", "asvab_math", "highest_parent_edu",
+  "tv_hrs_wkend_1997", "family_routines", "home_risk_idx",
+  "num_kids", "birth_year"
+)
 
-## 2.1 The Big Picture: Population and Income Trends 2005-2024
+colSums(is.na(new_data[, c(
+  num_vars, "highest_degree", "school_type", "sex",
+  "race_eth", "region_age12", "college_major"
+)]))
+```
 
-In our exploratory data analysis, we found some interesting trends occuring over the past two decades. In summary, the United States population is growing fast, increasing from around 283 million to around 341 million (+ 3 million per year). The U.S. is becoming more diverse as the proportion of Non-Hispanic White people have decreased about 10 percentage points, and those of other races are increasing. Working Men today earn less than what they made 20 years ago, but more than what they made 10 years ago, showing recovery from the Great Reccession. Working women today are earning more than they did 20 years ago with a sharp incline starting in 2014. However, Women overall still earn around 76% of what Men make. Median income by race shows White and Asian individuals making more than other individuals with Asian incomes growing even fast than White incomes in recent years. Hispanic individuals, while earning on median the least of all populations, are also on a fast rise recently. On the household level, Hispanic household earnings surpass median Black household earnings. Pretty consistently, those with more degrees earn more. Those with Bachelor's degrees earn about 20k more than those without and those with Graduate degrees earn 20k more than those with Bachelor's. The share of people earning degrees is changing though with Women passing Men in the percentages of those with Bachelor's in 2013. Fortunately, unemployment rates have been on a sharp decline since 2011 with the exception of 2020/2021 due to COVID-19.
+## 1.2 Correlation Matrix
+
+We made some exploratory plots to examine predictors, like correlation plots and histograms of distributions.
+```{r}
+#| fig-width: 8
+#| fig-height: 7
+plot_cols <- c(
+  "income", "highest_degree", "asvab_pct", "asvab_math",
+  "highest_parent_edu", "school_type", "tv_hrs_wkend_1997",
+  "family_routines", "home_risk_idx", "num_kids",
+  "birth_year", "sex", "race_eth", "region_age12"
+)
+
+corr_mat <- cor(new_data[, plot_cols], use = "pairwise.complete.obs")
+
+corrplot(
+  corr_mat,
+  method = "color",
+  type = "lower",
+  addCoef.col = "black",
+  number.cex = 0.65,
+  tl.col = "black",
+  tl.srt = 45
+)
+```
+
+## 1.3 Income Distribution (Raw vs. Log)
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+p_raw <- ggplot(new_data %>% filter(!is.na(income)), aes(x = income)) +
+  geom_histogram(bins = 40, fill = "steelblue", color = "white") +
+  labs(title = "Distribution of Income", x = "Income ($)", y = "Count") +
+  theme_minimal()
+
+p_log <- ggplot(new_data %>% filter(!is.na(income), income > 0), aes(x = log(income))) +
+  geom_histogram(bins = 40, fill = "darkgreen", color = "white") +
+  labs(title = "Distribution of log(Income)", x = "log(Income)", y = "Count") +
+  theme_minimal()
+
+p_raw
+p_log
+```
+
+## 1.4 Numeric Predictors vs. Income
+
+We made some plots of the numberic predictors with income to see how they were linearly related.
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+cont_long <- new_data %>%
+  select(income, asvab_pct, asvab_math, highest_parent_edu,
+         tv_hrs_wkend_1997, family_routines, home_risk_idx, num_kids) %>%
+  pivot_longer(-income, names_to = "variable", values_to = "value") %>%
+  filter(!is.na(income), !is.na(value))
+
+ggplot(cont_long, aes(x = value, y = income)) +
+  geom_point(alpha = 0.08, size = 0.8) +
+  geom_smooth(method = "lm", color = "red", se = FALSE) +
+  facet_wrap(~ variable, scales = "free_x") +
+  labs(title = "Numeric Predictors vs. Income", x = NULL, y = "Income ($)") +
+  theme_minimal()
+```
+
+## 1.5 Baseline Linear Regressions
+
+```{r}
+# Drop region_age12 and keep NAs in college_major as their own category
+new_data$college_major_grp <- ifelse(
+  is.na(new_data$college_major), "None_or_Missing", new_data$college_major
+)
+
+# Model 1: includes early-life home/routine vars (smaller n due to NAs)
+model <- lm(
+  income ~ highest_degree + highest_parent_edu + asvab_pct + asvab_math +
+    num_kids + factor(college_major_grp) +
+    factor(school_type) + factor(sex) + factor(race_eth) +
+    birth_year + family_routines + home_risk_idx,
+  data = new_data,
+  na.action = na.omit
+)
+summary(model)
+
+# Model 2: drops family_routines & home_risk_idx for a much larger sample
+model2 <- lm(
+  income ~ highest_degree + highest_parent_edu + asvab_pct + asvab_math +
+    num_kids + factor(college_major_grp) +
+    factor(school_type) + factor(sex) + factor(race_eth) +
+    birth_year,
+  data = new_data,
+  na.action = na.omit
+)
+summary(model2)
+
+```
+
+# 2. Modeling from NLSY97 Data
+
+Using the cleaned NLSY97 dataset (`nsly97/nsly97cleaned.csv`, dropping `id`, `sample_type`, `birth_month`, `region_age12`, and missing `income`), we split the data 80/20 (`random_state=42`) and fit five models: ordinary least squares (OLS), 10-fold cross-validated Lasso regression, a single-hidden-layer NumPy neural network (`H = 32`), a PyTorch neural network trained on `log1p(income)`, and a tuned CatBoost gradient-boosted tree (25 random hyperparameter sets, 5-fold CV). Numeric predictors were median-imputed and standardized; categorical predictors (`sex`, `race_eth`, `school_type`, `highest_degree`, `college_major`) were one-hot encoded with missing values treated as `"Missing"`.
+
+## 2.1 Model Performance Comparison
+
+```{python}
+#| echo: false
+metrics_df = pd.read_csv("model_results/nlsy_model_comparison.csv")
+metrics_df.assign(
+    RMSE=metrics_df["RMSE"].map("${:,.0f}".format),
+    MAE=metrics_df["MAE"].map("${:,.0f}".format),
+    R2=metrics_df["R2"].map("{:.4f}".format),
+)
+```
+
+When using MAE as a diagnostic, the gradient boosted tree performed the best. A simple linear reggression performed next-to-best.
+
+![](model_results/nlsy_model_comparison.png){#fig-nlsy-model-comp}
+
+## 2.2 CatBoost Diagnostics
+
+![](model_results/nlsy_catboost_actual_vs_pred.png){#fig-nlsy-cb-actual}
+
+![](model_results/nlsy_catboost_residuals.png){#fig-nlsy-cb-resid}
+
+## 2.3 Variable Importance Across Models
+
+We computed permutation importance (30 repeats per feature on the test set), measuring the average decrease in test R² when each predictor is shuffled.
+
+![](model_results/nlsy_variable_importance.png){#fig-nlsy-var-imp}
+
+```{python}
+#| echo: false
+importance_summary = pd.read_csv("model_results/nlsy_importance_summary.csv", index_col=0)
+print(importance_summary)
+```
+The models largely agreed that highest degree achieved, sex, college major, and standardized testing scores were the largest predictors of income in the future.
+
+```{python}
+#| echo: false
+rank_summary = pd.read_csv("model_results/nlsy_rank_summary.csv", index_col=0)
+print(rank_summary)
+```
+
+# 3. ACS PUMS Exploration
+
+## 3.1 Population and Income Trends 2005-2024
+
+In our exploratory data analysis, we found some interesting trends occuring over the past two decades. In summary, the United States population is growing fast, increasing from around 283 million to around 341 million (+ 3 million per year). The U.S. is becoming more diverse as the proportion of Non-Hispanic White people have decreased about 10 percentage points, and those of other races are increasing. Working Men today earn less than what they made 20 years ago, but more than what they made 10 years ago, showing recovery from the Great Reccession. Working women today are earning more than they did 20 years ago with a sharp incline starting in 2014. However, women overall still earn around 76% of what Men make. Median income by race shows White and Asian individuals making more than other individuals with Asian incomes growing even fast than White incomes in recent years. Hispanic individuals, while earning on median the least of all populations, are also on a fast rise recently. On the household level, Hispanic household earnings surpass median Black household earnings. Pretty consistently, those with more degrees earn more. Those with Bachelor's degrees earn about 20k more than those without and those with Graduate degrees earn 20k more than those with Bachelor's. The share of people earning degrees is changing though with Women passing Men in the percentages of those with Bachelor's in 2013. Fortunately, unemployment rates have been on a sharp decline since 2011 with the exception of 2020/2021 due to COVID-19.
 
 ```{python}
 adults = d[d["AGEP"] >= 25]
@@ -244,7 +412,7 @@ fig.tight_layout()
 plt.show()
 ```
 
-## 2.2 Largest Occupation Sectors 2005 vs 2024
+## 3.2 Largest Occupation Sectors 2005 vs 2024
 
 The most popular occupations in 2005 were office and admin, management, sales, production, and construction. In 2024, the people have shifted preference to management, office and admin, business and financial, sales, and healthcare. Management not only rose to the most popular position in 2024 but also saw a large growth in the share of women jumping from 14% to 42%. Industries like office and admin still stayed majority women.
 
@@ -295,12 +463,12 @@ fig.text(0.01, -0.09, "Full-time year-round workers aged 25-64. Bar length = num
 plt.show()
 ```
 
-
-## 2.3 Top Occupations for Women Vs Men in 2005
+## 3.3 Top Occupations for Women Vs Men in 2005
 
 The most popular occupations for women in 2005 were secretaries, registered nurses, accountants, retail store managers, and teachers. For men, the most popular occupations were driver/sales workers, managers, managers of retail stores, sales representatives, and carpenters.
 
 ```{python}
+#| results: hide
 LATEST_1 = 2005
 TOP_N = 12
 SOC_GROUPS = {
@@ -364,10 +532,12 @@ fig.tight_layout()
 plt.show()
 ```
 
-## 2.4 Top Occupations for Women Vs Men in 2024
+## 3.4 Top Occupations for Women Vs Men in 2024
+
 The most popular occupations for women in 2004 were registered nurses, school teachers, managers, customer service representatives, secretaries, and accountants. For men, the most popular occupations were drivers, managers, software developers, retail workers, and construction. It seems like in the past 20 years, the healthcare and education industry has risen in popularity for women and software has become a big industry for men.
 
 ```{python}
+#| results: hide
 LATEST = 2024
 TOP_N = 12
 SOC_GROUPS = {
@@ -431,8 +601,7 @@ fig.tight_layout()
 plt.show()
 ```
 
-
-## 2.5 Median Earning Descrepancies by Occupation and Sex/Race in 2005 vs 2024
+## 3.5 Median Earning Descrepancies by Occupation and Sex/Race in 2005 vs 2024
 
 There are clear gaps in median income even within industries for both sex and race. The legal sector consistently has stayed the most disparate for race and gender from 2005 to 2024. Interestingly, you start to see slightly closing of gaps for women in industries like computer and math and Asian people starting to surpass white incomes in industries like math, computers, engineering, and healthcare.
 
@@ -488,7 +657,7 @@ plt.show()
 
 ```
 
-## 2.6 Home Ownership Rates Through Time by Race and Age
+## 3.6 Home Ownership Rates Through Time by Race and Age
 
 However, wealth tracked by other means like home ownership is still dominated by white households with White households owning their home around over 70% of the time while Black households owning their home less than 45% of the time. It also appears home ownership for younger individuals has become harder over time dropping from almost 50% in 2005 for indicisuals 25-34 to 40% today.
 
@@ -505,9 +674,9 @@ fig.tight_layout()
 plt.show()
 ```
 
-## 2.7 Effect of Having Children in a Household on Median Income for Men Vs. Women
+## 3.7 Effect of Having Children in a Household on Median Income for Men Vs. Women
 
-Based on recent trends, it also appears that with children in the household, women earn less than their childless counterparts while men earn more than their childless counterparts. Median income 25-44 is actually pretty comporable for men and women with no kids.
+Based on recent trends, it also appears that with children in the household, women earn less than their childless counterparts while men earn more than their childless counterparts. Median income 25-44 is actually pretty comparable for men and women with no kids.
 
 ```{python}
 # HUPAC: 1 = kids under 6 only, 2 = kids 6-17 only, 3 = both, 4 = no kids (household level)
@@ -536,7 +705,7 @@ fig.tight_layout()
 plt.show()
 ```
 
-# 3. Trends Over Time: Gaussian Processes
+# 4. Trends Over Time: Gaussian Processes
 
 Anlaysis were done with the squared-exponential kernel, posterior mean `Ks.T K⁻¹ (y − μ)` and covariance `Kss − Ks.T K⁻¹ Ks`.
 
@@ -624,7 +793,7 @@ def record(name, f, fmt="{:.3f}"):
                    "clear change?": "yes" if abs(f["change"]) > 1.96 * f["change_sd"] else "no"})
 ```
 
-## 3.1 Unemployment and Median Earnings Trends
+## 4.1 Unemployment and Median Earnings Trends
 
 It appears that the unemployment rate was rising from 2007 up until 2011, then followed a speady decrease down until 2019 with a small increase untill 2023. This follows as the Great Recession of 2007-2009 put many individuals out of work and COVID-19 lockdowns and health complications put many out of work in 2020. Overall, unemployment is decreasing and at a low. Median earnings followed a decrease up until 2013 then have been on a stead incline since. Starting in 2023, there seems to be a slightly downturn perhaps signaling a dip.
 
@@ -658,7 +827,7 @@ plt.show()
 pd.DataFrame(flags, columns=["series", "year", "z"])
 ```
 
-## 3.2 Gender Wage Gap Evolution Through Time (2005 vs 2015 vs 2024)
+## 4.2 Gender Wage Gap Evolution Through Time (2005 vs 2015 vs 2024)
 
 It appears that though time, the gender gap is closing with the ratio of women's wages to mens ages being the largest in 2024. Interestingly, it seems that women's and men's wages stay pretty close and correlated when they are young but get wider as people reach the age where they start families. In 2015 and 2024, you can see the dip for women begin around 38. This could be an interesting signal for increased opportunities for women of today but an extra tax on wanting to start a family that men do not experience.
 
@@ -727,7 +896,7 @@ pd.DataFrame({yr: {f"ratio at {a}": mid[np.abs(xs_age - a).argmin()] for a in (2
 
 ```
 
-## 3.3 Race Gaps in Household Income Through Time
+## 4.3 Race Gaps in Household Income Through Time
 
 This was calculated by median household income of each group ÷ non-Hispanic white households. All communities have been on a rise but Asian, Hispanic, and Other populations seem to be at a steeper rise.
 
@@ -748,20 +917,18 @@ fig.text(0.01, -0.02, "Dots = ACS estimates ± 2 SE; lines = GP posterior mean; 
 plt.show()
 ```
 
-# 4. Modeling Income With The Census (ACS)
+# 5. Modeling Income With The Census (ACS)
 
 **Question:** which characteristics predict a person's earnings, how large is each effect, and how are those effects changing over time?
 
-**People:** full-time year-round workers aged 25-64 (so hours worked don't dominate), excluding
-group-quarters residents. 
+**People:** full-time year-round workers aged 25-64 (so hours worked don't dominate), excluding group-quarters residents.
 
 **Outcome:** log earnings in 2024 dollars. Everything uses the survey weights.
 
 **Two Models:**
 
-* **Lasso with cross-validation** chooses which predictors matter and ranks them (shuffle importance).
-* **Weighted regression with a fixed baseline person** gives each effect as a **% difference in earnings vs the baseline person**, with a 95% interval. Baseline person: a man, white, HS diploma/GED, aged 40-44, office/admin job, never married, no kids, South, born in the US, only English, no disability, private company.
-
+- **Lasso with cross-validation** chooses which predictors matter and ranks them (shuffle importance).
+- **Weighted regression with a fixed baseline person** gives each effect as a **% difference in earnings vs the baseline person**, with a 95% interval. Baseline person: a man, white, HS diploma/GED, aged 40-44, office/admin job, never married, no kids, South, born in the US, only English, no disability, private company.
 
 ```{python}
 from tqdm.auto import tqdm
@@ -889,7 +1056,7 @@ def weighted_cv(make, A, y, w, folds=5):
     return pred
 ```
 
-## 4.1 Best Predictors of Income in 2005 vs 2024
+## 5.1 Best Predictors of Income in 2005 vs 2024
 
 ### 2005 With Lasso
 
@@ -951,8 +1118,8 @@ fig.tight_layout()
 plt.show()
 ```
 
-
 ### 2024 With Lasso
+
 The largest predictors in 2024 were still education, occupation, and sex. With the variables with the largest coefficients the same 5, now just with the woman negative coefficient dropping to third instead of first.
 
 ```{python}
@@ -1011,12 +1178,12 @@ fig.tight_layout()
 plt.show()
 ```
 
-
-## 4.2 How the Predictors Change 2005-2024 (Lasso)
+## 5.2 How the Predictors Change 2005-2024 (Lasso)
 
 It appears that Education, Occupation, and Sex remain the most important predictors of income througout the past two decades. However, over time, you see factors like Sex drop out of the top 3, three times after 2013, following Melennial women entering the workforce with different cultural expectations and factors like marital status rising in important in the years following the recession. We wanted to see how these predictors might look like in the future with GP modeling.
 
 ```{python}
+#| results: hide
 lasso_rows, imp_rows, eff_rows, fit_rows = [], [], [], []
 for year in tqdm(sorted(files), desc="Fitting each year"):
     A_y, y_y, w_y = build_year(year)
@@ -1052,6 +1219,7 @@ fit_by_year.round(3)
 ```
 
 ```{python}
+#| results: hide
 # Which predictors matter most each year? (number = rank that year)
 imp_wide = importance_by_year.pivot(index="variable", columns="year", values="importance")
 imp_wide = imp_wide.loc[imp_wide.mean(axis=1).sort_values(ascending=False).index]
@@ -1073,11 +1241,12 @@ fig.colorbar(im, ax=ax, shrink=0.7, label="drop in R²")
 plt.show()
 ```
 
-## 4.3 Baseline Model 2005
+## 5.3 Baseline Model 2005
 
 We also ran a model without lasso as to equalize the effect from our baseline (as lasso shrinks each coefficient differently for each regression) between the years to establish a trend for future prediction. These are the results of the 2005 regression.
 
 ```{python}
+#| results: hide
 # Regression: every effect as a % difference vs the baseline person, with 95% intervals
 eff = effects_wls(A, y, w, MODEL_YEAR)
 eff["variable"] = eff["term"].str.split(" = ").str[0]
@@ -1107,17 +1276,20 @@ ax.set_title(f"ACS {MODEL_YEAR}: earnings vs the baseline person, holding everyt
 fig.text(0.01, -0.01, "Baseline: man, white, HS diploma/GED, 40-44, office/admin, never married, no kids, South, "
          "born in US, only English, no disability, private company.", fontsize=8, color=INK2)
 plt.show()
+```
 
+```{python}
 (eff.assign(**{"effect": eff["pct"].map("{:+.1%}".format),
                "95% interval": eff["lo"].map("{:+.1%}".format) + " to " + eff["hi"].map("{:+.1%}".format)})
     .set_index("term")[["effect", "95% interval"]])
 ```
 
-## 4.4 Gaussian Process Forecasts
+## 5.4 Gaussian Process Forecasts
 
 Since we found that the predictors of success are changing over time, we used Gaussian process forecasts to ask: if recent trends continue, what will matter in 2030, and how will the population fare? Our model projects that the gender wage gap will continue to close, that computer, math and management occupations will keep rising, that Hispanic workers' earnings will improve relative to white workers', and that the gap for Black workers will widen. Marriage will be associated with higher earnings, while young children at home will be associated with lower earnings. Master's and bachelor's degrees will remain important. At the current rate, the gender pay gap would not close until 2126.
 
 ```{python}
+#| results: hide
 FORECAST_TO = 2030
 GP_ON = "effects"                      # "effects" (% vs baseline, recommended) or "lasso" (standardized Lasso coefs)
 TERMS = ["Sex = Women", "Education = Bachelor's", "Education = Master's", "Race = Black", "Race = Hispanic",
@@ -1185,14 +1357,15 @@ fig.text(0.01, -0.01, "Dots = yearly estimate ± 2 SE (full-time year-round work
          "fixed). Band = 95%. Forecast assumes the trend continues.", fontsize=8, color=INK2)
 fig.tight_layout()
 plt.show()
-
+```
+```{python}
 forecast_table = pd.DataFrame(forecast_rows).set_index("term")
 forecast_table.to_csv(OUT_DIR_MODELS / f"acs_effect_forecasts_{FORECAST_TO}.csv")
 forecast_table.apply(lambda c: c.map(lambda v: f"{v:+.1%}" if isinstance(v, float) else v))
 ```
 
-
 ```{python}
+#| results: hide
 FORECAST_TO = 2126
 GP_ON = "effects"                      # "effects" (% vs baseline, recommended) or "lasso" (standardized Lasso coefs)
 TERMS = ["Sex = Women", "Education = Bachelor's", "Education = Master's", "Race = Black", "Race = Hispanic",
@@ -1260,8 +1433,15 @@ fig.text(0.01, -0.01, "Dots = yearly estimate ± 2 SE (full-time year-round work
          "fixed). Band = 95%. Forecast assumes the trend continues.", fontsize=8, color=INK2)
 fig.tight_layout()
 plt.show()
-
+```
+```{python}
 forecast_table = pd.DataFrame(forecast_rows).set_index("term")
 forecast_table.to_csv(OUT_DIR_MODELS / f"acs_effect_forecasts_{FORECAST_TO}.csv")
 forecast_table.apply(lambda c: c.map(lambda v: f"{v:+.1%}" if isinstance(v, float) else v))
 ```
+
+# 6. Comparing NLSY97 and ACS 1-Year PUMS
+
+![](model_results/nlsy_vs_acs_income.png){#fig-nlsy-acs-income}
+
+![](model_results/nlsy_vs_acs_coefs.png){#fig-nlsy-acs-coefs}

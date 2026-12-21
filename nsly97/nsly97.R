@@ -332,7 +332,7 @@ ggplot(categories %>% filter(!is.na(income)), aes(x = income)) +
 
 ggplot(categories %>% filter(!is.na(income)), aes(x = log(income))) +
   geom_histogram(bins = 40, fill = "darkgreen", color = "white") +
-  labs(title = "Distribution of log(Income", x = "log(Income", y = "Count") +
+  labs(title = "Distribution of log(Income)", x = "log(Income)", y = "Count") +
   theme_minimal()
 
 # B. Numeric predictors vs. income (check linearity with smooth + lm line)

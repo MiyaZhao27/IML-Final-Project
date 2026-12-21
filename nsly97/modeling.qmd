@@ -27,6 +27,8 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm.auto import tqdm
+import os
+os.makedirs("../model_results", exist_ok=True)
 ```
 
 ```{python}
@@ -41,7 +43,7 @@ d.info()
 # data preparation
 df = d.dropna(subset = ['income']).copy()
 
-X = df.drop(columns=["id", "income", "sample_type"])
+X = df.drop(columns=["id", "income", "sample_type", "birth_month", "region_age12"])
 y = df["income"]
 ```
 
@@ -51,11 +53,9 @@ y = df["income"]
 # get categorical and numerical variables
 categorical = [
     "sex",
-    "region_age12",
     "race_eth",
     "school_type",
     "highest_degree",
-    "birth_month",
     "college_major"
 ]
 
@@ -319,18 +319,16 @@ print("R²:", r2_score(y_test, pred_income))
 ```{python}
 #df = df.dropna(subset=["income"]).copy()
 
-X = df.drop(columns=["income", "id", "sample_type"])
+X = df.drop(columns=["id", "income", "sample_type", "birth_month", "region_age12"])
 y = df["income"].astype(float)
 ```
 
 ```{python}
 categorical = [
     "sex",
-    "region_age12",
     "race_eth",
     "school_type",
     "highest_degree",
-    "birth_month",
     "college_major"
 ]
 
@@ -583,9 +581,7 @@ plt.show()
 
 ```{python}
 # Recover the original, unprocessed test data
-X_test_raw = df.drop(
-    columns=["id", "income", "sample_type"]
-).loc[y_test.index].copy()
+X_test_raw = df.drop(columns=["id", "income", "sample_type", "birth_month", "region_age12"]).loc[y_test.index].copy()
 
 assert y_test.index.equals(y_test_cb.index)
 
@@ -611,6 +607,7 @@ def predict_all(X_raw):
 ```
 
 ```{python}
+
 baseline_preds = predict_all(X_test_raw)
 
 baseline_r2 = {
@@ -711,5 +708,95 @@ rank_summary["Average Rank"] = rank_summary.mean(axis=1)
 rank_summary = rank_summary.sort_values("Average Rank")
 
 print(rank_summary.round(2))
+```
+
+```{python}
+# 1. Save model metrics table (all models)
+metrics_df = pd.DataFrame([
+    {
+        "Model": "Linear Regression",
+        "RMSE": np.sqrt(mean_squared_error(y_test, y_pred_lm)),
+        "MAE": mean_absolute_error(y_test, y_pred_lm),
+        "R2": r2_score(y_test, y_pred_lm),
+    },
+    {
+        "Model": "Lasso LR",
+        "RMSE": np.sqrt(mean_squared_error(y_test, y_pred_lasso)),
+        "MAE": mean_absolute_error(y_test, y_pred_lasso),
+        "R2": r2_lasso,
+    },
+    {
+        "Model": "Simple NN (NumPy)",
+        "RMSE": np.sqrt(mean_squared_error(y_test, y_pred)),
+        "MAE": mean_absolute_error(y_test, y_pred),
+        "R2": r2_score(y_test, y_pred),
+    },
+    {
+        "Model": "Torch NN (log-y)",
+        "RMSE": np.sqrt(mean_squared_error(y_test, pred_income)),
+        "MAE": mean_absolute_error(y_test, pred_income),
+        "R2": r2_score(y_test, pred_income),
+    },
+    {
+        "Model": "CatBoost",
+        "RMSE": rmse_cb,
+        "MAE": mae_cb,
+        "R2": r2_cb,
+    },
+])
+metrics_df.to_csv("../model_results/nlsy_model_comparison.csv", index=False)
+
+# 2. Save Lasso non-zero coefficients & permutation importance tables
+lasso_coefs[lasso_coefs != 0].sort_values(key=abs, ascending=False).round(2).to_csv(
+    "../model_results/nlsy_lasso_coefs.csv", header=["coef"]
+)
+importance_summary.round(4).to_csv("../model_results/nlsy_importance_summary.csv")
+rank_summary.round(2).to_csv("../model_results/nlsy_rank_summary.csv")
+
+# 3. Save Model Comparison bar chart
+fig, ax = plt.subplots(figsize=(7, 4.5))
+metrics_df.plot.bar(x="Model", y="R2", legend=False, rot=15, ax=ax)
+ax.set_ylabel("Test R²")
+ax.set_title("NLSY97 Model Performance Comparison")
+fig.tight_layout()
+fig.savefig("../model_results/nlsy_model_comparison.png", dpi=150, bbox_inches="tight")
+plt.close(fig)
+
+# 4. Save CatBoost Actual vs. Predicted
+fig, ax = plt.subplots(figsize=(6.5, 6.5))
+ax.scatter(y_test_cb, y_pred_cb, alpha=0.3)
+lim = max(y_test_cb.max(), y_pred_cb.max())
+ax.plot([0, lim], [0, lim], "r--")
+ax.set_xlabel("Actual Income ($)")
+ax.set_ylabel("Predicted Income ($)")
+ax.set_title("CatBoost: Actual vs. Predicted Income")
+fig.tight_layout()
+fig.savefig("../model_results/nlsy_catboost_actual_vs_pred.png", dpi=150, bbox_inches="tight")
+plt.close(fig)
+
+# 5. Save CatBoost Residuals
+fig, ax = plt.subplots(figsize=(6.5, 5.5))
+ax.scatter(y_pred_cb, residuals, alpha=0.3)
+ax.axhline(0, color="red", linestyle="--")
+ax.set_xlabel("Predicted Income ($)")
+ax.set_ylabel("Residual ($)")
+ax.set_title("CatBoost Residuals")
+fig.tight_layout()
+fig.savefig("../model_results/nlsy_catboost_residuals.png", dpi=150, bbox_inches="tight")
+plt.close(fig)
+
+# 6. Save Variable Importance plot
+fig, ax = plt.subplots(figsize=(10, 8))
+importance_summary[model_cols].sort_values(by="CatBoost").plot(
+    kind="barh", width=0.8, ax=ax
+)
+ax.axvline(0, color="black", linewidth=0.8)
+ax.set_xlabel("Decrease in Test R² After Permutation")
+ax.set_ylabel("Predictor")
+ax.set_title("Variable Importance Across Models (NLSY97)")
+ax.legend()
+fig.tight_layout()
+fig.savefig("../model_results/nlsy_variable_importance.png", dpi=150, bbox_inches="tight")
+plt.close(fig)
 ```
 

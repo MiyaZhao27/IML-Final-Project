@@ -46,7 +46,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 warnings.filterwarnings("ignore", category=FutureWarning)
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
-DATA_DIR = Path("acs_pums")
+DATA_DIR = Path(".../acs_pums")
 YEARS = range(2005, 2025)
 BASE_YEAR = 2024
 REPS = 30                      # bootstrap resamples for GP error bars (lower = faster)
@@ -95,16 +95,17 @@ cpi = load_cpi()
 ```
 
 ```{python}
+#| include: false
 # ---- Load the ACS years (only the columns used here) ----
 ACS_COLS = ["SERIALNO", "SPORDER", "year", "PWGTP", "WGTP", "SEX", "AGEP", "RAC1P", "HISP", "POBP",
             "SCHL", "ESR", "WKHP", "WKW", "WKWN", "PERNP", "WAGP", "HINCP", "ADJINC", "ADJUST",
             "TEN", "HUPAC", "occ_code"]
-files = {int(m[1]): f for f in DATA_DIR.glob("acs_*.parquet")
-         if (m := re.fullmatch(r"acs_(\d{4})\.parquet", f.name)) and int(m[1]) in YEARS}
-d = pd.concat([pd.read_parquet(files[y], columns=[c for c in ACS_COLS if c in pq.read_schema(files[y]).names])
-               for y in sorted(files)], ignore_index=True)
+DATA_DIR = next(p for p in [Path("acs_pums"), Path("../acs_pums")] if p.exists())
+files = {int(f.stem.split("_")[1]): f for f in sorted(DATA_DIR.glob("acs_*.parquet")) if int(f.stem.split("_")[1]) in YEARS}
+print("Found:", len(files), sorted(files))
+d = pd.concat([pq.read_table(files[y], columns=[c for c in ACS_COLS if c in pq.read_schema(files[y]).names]).to_pandas() for y in sorted(files)], ignore_index=True)
 d["year"] = d["year"].astype(int)
-print("ACS years loaded:", [int(y) for y in sorted(files)])
+
 ```
 
 ```{python}
@@ -644,10 +645,10 @@ Plan:
 
 Income is modeled as **log income for people with positive income**. Income is very skewed and the two surveys top-code high incomes differently; the log scale handles both. R² is reported on the log scale; errors in dollars use the back-transformed prediction (roughly the predicted median).
 
-## 3.0 NLSY97 settings (check these against your codebook)
+## 3.0 NLSY97 settings
 
 ```{python}
-NLSY_FILES = ["nsly97cleaned.csv", "nsly97/nsly97cleaned.csv", "nlsy97cleaned.csv", "nlsy97/nlsy97cleaned.csv"]
+NLSY_FILES = ["../nsly97/nsly97cleaned.csv", "nsly97/nsly97cleaned.csv", "nsly97cleaned.csv"]
 NLSY_INCOME_YEAR = 2020        # CHECK: calendar year the NLSY "income" refers to (round 2021 asks about 2020)
 ACS_INCOME_COL = "WAGP"        # ACS match for NLSY income: WAGP = wages/salary, PERNP = all earnings
 NLSY_CROSS_SECTIONAL = 1       # CHECK: sample_type value for the nationally representative sample
@@ -869,6 +870,7 @@ ax.set_xticks(np.log(ticks), [f"${t/1000:,.0f}k" for t in ticks])
 ax.set_yticks([])
 ax.set_title(f"Income of people born {born_lo}-{born_hi} ({BASE_YEAR} dollars, log scale)")
 ax.legend()
+plt.savefig("../model_results/nlsy_vs_acs_income.png", dpi=150, bbox_inches="tight")
 plt.show()
 qtab.apply(lambda col: col.map(lambda v: f"${v:,.0f}"))
 ```
@@ -941,6 +943,7 @@ ax.set_yticks(y_pos, cc.index, fontsize=8)
 ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
 ax.set_title("Effect of each shared variable on log income (per 1 SD), fitted separately in each dataset")
 ax.legend(loc="lower right")
+plt.savefig("../model_results/nlsy_vs_acs_coefs.png", dpi=150, bbox_inches="tight")
 plt.show()
 ```
 
