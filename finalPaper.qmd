@@ -7,3 +7,11 @@ documentclass: article
 ---
 
 # Problem Statement
+
+# Data
+
+# Methodology
+
+# Results
+
+# AI Statement
