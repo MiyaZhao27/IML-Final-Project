@@ -36,7 +36,7 @@ Linear regression with regularization identified highest degree earned as the st
 
 Analysis of the ACS 1-year PUMS data reveals several notable economic and demographic trends. Unemployment has declined while women attain higher education, contributing to a closing gender pay gap. Race-based income gaps have shrunk for Asian and Hispanic populations compared to White, while Black households still fall behind. Occupations of the higher earners tend to be within management, technology, finance, and healthcare, while education and sanitation are still associated with low earnings. The data also suggest that there may be other measures of success, as even populations experiencing higher earnings (e.g. Asian) still fall behind White counterparts on other wealth indicators (e.g. household ownership). Overall, these changes suggest progression toward greater economic equality, although certain disparities still persist.
 
-In terms of predictive ability, educational level dominated in past years, followed by occupation, sex, and age. In recent years,
+In terms of predictive ability, educational level dominated in past years, followed by occupation, sex, and age. In recent years, perhaps due to developments in technology, ***occupation has surpassed education*** in importance.
 
 # AI Statement
 
