@@ -4,6 +4,9 @@ format:
   html:
     fig-width: 10
     toc: true
+execute:
+  echo: false     
+  warning: false  
 ---
 
 ```{python}
@@ -199,9 +202,15 @@ def occ_name(code):
     return f"{SOC_GROUPS.get(code[:2], 'Other')} ({code})"
 ```
 
-# 1. Exploration
+# 1. NLSY97 Exploration & Analysis
 
-## 1.1 The Big Picture: Population and Income Trends 2005-2024
+
+
+# 2. ACS PUMS Exploration
+
+## 2.1 The Big Picture: Population and Income Trends 2005-2024
+
+In our exploratory data analysis, we found some interesting trends occuring over the past two decades. In summary, the United States population is growing fast, increasing from around 283 million to around 341 million (+ 3 million per year). The U.S. is becoming more diverse as the proportion of Non-Hispanic White people have decreased about 10 percentage points, and those of other races are increasing. Working Men today earn less than what they made 20 years ago, but more than what they made 10 years ago, showing recovery from the Great Reccession. Working women today are earning more than they did 20 years ago with a sharp incline starting in 2014. However, Women overall still earn around 76% of what Men make. Median income by race shows White and Asian individuals making more than other individuals with Asian incomes growing even fast than White incomes in recent years. Hispanic individuals, while earning on median the least of all populations, are also on a fast rise recently. On the household level, Hispanic household earnings surpass median Black household earnings. Pretty consistently, those with more degrees earn more. Those with Bachelor's degrees earn about 20k more than those without and those with Graduate degrees earn 20k more than those with Bachelor's. The share of people earning degrees is changing though with Women passing Men in the percentages of those with Bachelor's in 2013. Fortunately, unemployment rates have been on a sharp decline since 2011 with the exception of 2020/2021 due to COVID-19.
 
 ```{python}
 adults = d[d["AGEP"] >= 25]
@@ -235,7 +244,9 @@ fig.tight_layout()
 plt.show()
 ```
 
-## 1.2 Largest Occupation Sectors 2005 vs 2024
+## 2.2 Largest Occupation Sectors 2005 vs 2024
+
+The most popular occupations in 2005 were office and admin, management, sales, production, and construction. In 2024, the people have shifted preference to management, office and admin, business and financial, sales, and healthcare. Management not only rose to the most popular position in 2024 but also saw a large growth in the share of women jumping from 14% to 42%. Industries like office and admin still stayed majority women.
 
 ```{python}
 TOP_N = 15
@@ -285,7 +296,9 @@ plt.show()
 ```
 
 
-## 1.3 Top Occupations for Women Vs Men in 2005
+## 2.3 Top Occupations for Women Vs Men in 2005
+
+The most popular occupations for women in 2005 were secretaries, registered nurses, accountants, retail store managers, and teachers. For men, the most popular occupations were driver/sales workers, managers, managers of retail stores, sales representatives, and carpenters.
 
 ```{python}
 LATEST_1 = 2005
@@ -351,7 +364,8 @@ fig.tight_layout()
 plt.show()
 ```
 
-## 1.4 Top Occupations for Women Vs Men in 2024
+## 2.4 Top Occupations for Women Vs Men in 2024
+The most popular occupations for women in 2004 were registered nurses, school teachers, managers, customer service representatives, secretaries, and accountants. For men, the most popular occupations were drivers, managers, software developers, retail workers, and construction. It seems like in the past 20 years, the healthcare and education industry has risen in popularity for women and software has become a big industry for men.
 
 ```{python}
 LATEST = 2024
@@ -418,7 +432,9 @@ plt.show()
 ```
 
 
-## 1.5 Median Earning Descrepancies by Occupation and Sex/Race in 2005 vs 2024
+## 2.5 Median Earning Descrepancies by Occupation and Sex/Race in 2005 vs 2024
+
+There are clear gaps in median income even within industries for both sex and race. The legal sector consistently has stayed the most disparate for race and gender from 2005 to 2024. Interestingly, you start to see slightly closing of gaps for women in industries like computer and math and Asian people starting to surpass white incomes in industries like math, computers, engineering, and healthcare.
 
 ```{python}
 # ---- Pay gaps inside each occupation group, by sex and by race: 2005 (top) vs latest year (bottom) ----
@@ -472,7 +488,9 @@ plt.show()
 
 ```
 
-## 1.6 Home Ownership Rates Through Time by Race and Age
+## 2.6 Home Ownership Rates Through Time by Race and Age
+
+However, wealth tracked by other means like home ownership is still dominated by white households with White households owning their home around over 70% of the time while Black households owning their home less than 45% of the time. It also appears home ownership for younger individuals has become harder over time dropping from almost 50% in 2005 for indicisuals 25-34 to 40% today.
 
 ```{python}
 owners = households[households["TEN"].notna()]
@@ -487,7 +505,9 @@ fig.tight_layout()
 plt.show()
 ```
 
-## 1.7 Effect of Having Children in a Household on Median Income for Men Vs. Women
+## 2.7 Effect of Having Children in a Household on Median Income for Men Vs. Women
+
+Based on recent trends, it also appears that with children in the household, women earn less than their childless counterparts while men earn more than their childless counterparts. Median income 25-44 is actually pretty comporable for men and women with no kids.
 
 ```{python}
 # HUPAC: 1 = kids under 6 only, 2 = kids 6-17 only, 3 = both, 4 = no kids (household level)
@@ -516,9 +536,9 @@ fig.tight_layout()
 plt.show()
 ```
 
-# 2. Trends over time: Gaussian processes
+# 3. Trends Over Time: Gaussian Processes
 
-Squared-exponential kernel, posterior mean `Ks.T K⁻¹ (y − μ)` and covariance `Kss − Ks.T K⁻¹ Ks`.
+Anlaysis were done with the squared-exponential kernel, posterior mean `Ks.T K⁻¹ (y − μ)` and covariance `Kss − Ks.T K⁻¹ Ks`.
 
 ```{python}
 def K_fun(x, z, h, a=1.0):
@@ -604,7 +624,9 @@ def record(name, f, fmt="{:.3f}"):
                    "clear change?": "yes" if abs(f["change"]) > 1.96 * f["change_sd"] else "no"})
 ```
 
-## 2.1 Unemployment and Median Earnings Trends
+## 3.1 Unemployment and Median Earnings Trends
+
+It appears that the unemployment rate was rising from 2007 up until 2011, then followed a speady decrease down until 2019 with a small increase untill 2023. This follows as the Great Recession of 2007-2009 put many individuals out of work and COVID-19 lockdowns and health complications put many out of work in 2020. Overall, unemployment is decreasing and at a low. Median earnings followed a decrease up until 2013 then have been on a stead incline since. Starting in 2023, there seems to be a slightly downturn perhaps signaling a dip.
 
 ```{python}
 Z_FLAG = 2.5
@@ -636,7 +658,9 @@ plt.show()
 pd.DataFrame(flags, columns=["series", "year", "z"])
 ```
 
-## 2.2 How Has the Gender Wage Gap Evolved Through Time? (2005 vs 2015 vs 2024)
+## 3.2 Gender Wage Gap Evolution Through Time (2005 vs 2015 vs 2024)
+
+It appears that though time, the gender gap is closing with the ratio of women's wages to mens ages being the largest in 2024. Interestingly, it seems that women's and men's wages stay pretty close and correlated when they are young but get wider as people reach the age where they start families. In 2015 and 2024, you can see the dip for women begin around 38. This could be an interesting signal for increased opportunities for women of today but an extra tax on wanting to start a family that men do not experience.
 
 ```{python}
 # ---- Earnings by age for men and women in 2005, 2015 and 2024 (GP fits), and the gap by age ----
@@ -703,9 +727,9 @@ pd.DataFrame({yr: {f"ratio at {a}": mid[np.abs(xs_age - a).argmin()] for a in (2
 
 ```
 
-## 2.3 Race Gaps in Household Income Through Time
+## 3.3 Race Gaps in Household Income Through Time
 
-Median household income of each group ÷ non-Hispanic white households.
+This was calculated by median household income of each group ÷ non-Hispanic white households. All communities have been on a rise but Asian, Hispanic, and Other populations seem to be at a steeper rise.
 
 ```{python}
 hh = households[households["HINCP_real"].notna()][["year", "Race", "HINCP_real", "WGTP"]]
@@ -724,23 +748,20 @@ fig.text(0.01, -0.02, "Dots = ACS estimates ± 2 SE; lines = GP posterior mean; 
 plt.show()
 ```
 
-# 3. Modeling income with the census (ACS)
+# 4. Modeling Income With The Census (ACS)
 
-**Question:** which characteristics predict a person's earnings, how large is each effect, and how are
-those effects changing over time?
+**Question:** which characteristics predict a person's earnings, how large is each effect, and how are those effects changing over time?
 
 **People:** full-time year-round workers aged 25-64 (so hours worked don't dominate), excluding
-group-quarters residents. **Outcome:** log earnings in 2024 dollars. Everything uses the survey weights.
+group-quarters residents. 
 
-**Two kinds of model, used together:**
+**Outcome:** log earnings in 2024 dollars. Everything uses the survey weights.
+
+**Two Models:**
 
 * **Lasso with cross-validation** chooses which predictors matter and ranks them (shuffle importance).
-* **Weighted regression with a fixed baseline person** gives each effect as a **% difference in earnings
-  vs the baseline person**, with a 95% interval. Baseline person: a man, white, HS diploma/GED, aged
-  40-44, office/admin job, never married, no kids, South, born in the US, only English, no disability,
-  private company.
+* **Weighted regression with a fixed baseline person** gives each effect as a **% difference in earnings vs the baseline person**, with a 95% interval. Baseline person: a man, white, HS diploma/GED, aged 40-44, office/admin job, never married, no kids, South, born in the US, only English, no disability, private company.
 
-## 3.0 Model setup
 
 ```{python}
 from tqdm.auto import tqdm
@@ -868,9 +889,11 @@ def weighted_cv(make, A, y, w, folds=5):
     return pred
 ```
 
-## 3.1 What Best Predicts Income in 2005 vs 2024?
+## 4.1 Best Predictors of Income in 2005 vs 2024
 
-### 2005
+### 2005 With Lasso
+
+The largest predictors were education, occupation, and sex. With the variables with the largest coefficients being Sex (being a women makes you less), having a Bachelor's, Master's, or Professional degree (making you more), and woring in management makes you more.
 
 ```{python}
 MODEL_YEAR = 2005                # change to any year to look at it in depth
@@ -928,6 +951,42 @@ fig.tight_layout()
 plt.show()
 ```
 
+
+### 2024 With Lasso
+The largest predictors in 2024 were still education, occupation, and sex. With the variables with the largest coefficients the same 5, now just with the woman negative coefficient dropping to third instead of first.
+
+```{python}
+MODEL_YEAR = 2024                # change to any year to look at it in depth
+A, y, w = build_year(MODEL_YEAR)
+cat = list(A.columns)
+A_tr, A_te, y_tr, y_te, w_tr, w_te = train_test_split(A, y, w, test_size=0.2, random_state=42)
+
+new_lasso = lambda: make_model(cat, [], LassoCV(cv=KFold(10, shuffle=True, random_state=42),
+                                                random_state=42, max_iter=50_000))
+new_ols = lambda: make_model(cat, [], LinearRegression())
+lasso = new_lasso().fit(A_tr, y_tr, model__sample_weight=w_tr)
+ols = new_ols().fit(A_tr, y_tr, model__sample_weight=w_tr)
+
+results = []
+for name, m, make in [("Lasso (10-fold CV picks the penalty)", lasso, new_lasso), ("Regression (no penalty)", ols, new_ols)]:
+    cv_pred = weighted_cv(make, A_tr, y_tr, w_tr)
+    te_pred = m.predict(A_te)
+    results.append({"model": name,
+                    "5-fold CV R² (log)": r2_score(y_tr, cv_pred, sample_weight=w_tr),
+                    "test R² (log)": r2_score(y_te, te_pred, sample_weight=w_te),
+                    "test median abs. error ($)": wmedian(np.abs(np.exp(te_pred) - np.exp(y_te)), w_te)})
+print(f"ACS {MODEL_YEAR}: {len(A):,} full-time workers 25-64 ({len(A_tr):,} train / {len(A_te):,} test), "
+      f"{len(cat)} predictors")
+pd.DataFrame(results).set_index("model").round(3)
+```
+
+```{python}
+# How cross-validation chose the Lasso penalty
+lm = lasso.named_steps["model"]
+alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
+mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
+```
+
 ```{python}
 # Largest Lasso coefficients and shuffle importance
 names = lasso.named_steps["pre"].get_feature_names_out()
@@ -953,48 +1012,9 @@ plt.show()
 ```
 
 
+## 4.2 How the Predictors Change 2005-2024 (Lasso)
 
-## 3.2 Baseline Model
-
-```{python}
-# Regression: every effect as a % difference vs the baseline person, with 95% intervals
-eff = effects_wls(A, y, w, MODEL_YEAR)
-eff["variable"] = eff["term"].str.split(" = ").str[0]
-eff["pct"] = np.exp(eff["log_effect"]) - 1
-eff["lo"] = np.exp(eff["log_effect"] - 1.96 * eff["se"]) - 1
-eff["hi"] = np.exp(eff["log_effect"] + 1.96 * eff["se"]) - 1
-eff = eff.sort_values(["variable", "pct"])
-
-order = [v for v in cat if v in set(eff["variable"])]
-fig, ax = plt.subplots(figsize=(11, 0.24 * len(eff) + 2))
-ypos, ylabels, yy = [], [], 0
-for i, v in enumerate(order):
-    rows = eff[eff["variable"] == v]
-    for _, r in rows.iterrows():
-        ypos.append(yy); ylabels.append(r["term"])
-        color = PALETTE[0] if r["pct"] > 0 else PALETTE[1]
-        ax.plot([r["lo"], r["hi"]], [yy, yy], color=color, lw=2, alpha=0.5)
-        ax.plot(r["pct"], yy, "o", ms=5, color=color, mec="white", mew=0.8)
-        yy += 1
-    yy += 0.8                                                    # gap between variables
-ax.axvline(0, color="#999999", lw=1)
-ax.set_yticks(ypos, ylabels, fontsize=7)
-ax.invert_yaxis()
-ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:+.0%}"))
-ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
-ax.set_title(f"ACS {MODEL_YEAR}: earnings vs the baseline person, holding everything else fixed (95% intervals)")
-fig.text(0.01, -0.01, "Baseline: man, white, HS diploma/GED, 40-44, office/admin, never married, no kids, South, "
-         "born in US, only English, no disability, private company.", fontsize=8, color=INK2)
-plt.show()
-
-(eff.assign(**{"effect": eff["pct"].map("{:+.1%}".format),
-               "95% interval": eff["lo"].map("{:+.1%}".format) + " to " + eff["hi"].map("{:+.1%}".format)})
-    .set_index("term")[["effect", "95% interval"]])
-```
-
-## 3.3 How the Predictors Change 2005-2024
-
-Same model, same variables and same kind of people every year.
+It appears that Education, Occupation, and Sex remain the most important predictors of income througout the past two decades. However, over time, you see factors like Sex drop out of the top 3, three times after 2013, following Melennial women entering the workforce with different cultural expectations and factors like marital status rising in important in the years following the recession. We wanted to see how these predictors might look like in the future with GP modeling.
 
 ```{python}
 lasso_rows, imp_rows, eff_rows, fit_rows = [], [], [], []
@@ -1053,176 +1073,49 @@ fig.colorbar(im, ax=ax, shrink=0.7, label="drop in R²")
 plt.show()
 ```
 
-## 3.4 Which predictors matter most each year?
+## 4.3 Baseline Model 2005
 
-### 2005
-```{python}
-MODEL_YEAR = 2005                # change to any year to look at it in depth
-A, y, w = build_year(MODEL_YEAR)
-cat = list(A.columns)
-A_tr, A_te, y_tr, y_te, w_tr, w_te = train_test_split(A, y, w, test_size=0.2, random_state=42)
-
-new_lasso = lambda: make_model(cat, [], LassoCV(cv=KFold(10, shuffle=True, random_state=42),
-                                                random_state=42, max_iter=50_000))
-new_ols = lambda: make_model(cat, [], LinearRegression())
-lasso = new_lasso().fit(A_tr, y_tr, model__sample_weight=w_tr)
-ols = new_ols().fit(A_tr, y_tr, model__sample_weight=w_tr)
-
-results = []
-for name, m, make in [("Lasso (10-fold CV picks the penalty)", lasso, new_lasso), ("Regression (no penalty)", ols, new_ols)]:
-    cv_pred = weighted_cv(make, A_tr, y_tr, w_tr)
-    te_pred = m.predict(A_te)
-    results.append({"model": name,
-                    "5-fold CV R² (log)": r2_score(y_tr, cv_pred, sample_weight=w_tr),
-                    "test R² (log)": r2_score(y_te, te_pred, sample_weight=w_te),
-                    "test median abs. error ($)": wmedian(np.abs(np.exp(te_pred) - np.exp(y_te)), w_te)})
-print(f"ACS {MODEL_YEAR}: {len(A):,} full-time workers 25-64 ({len(A_tr):,} train / {len(A_te):,} test), "
-      f"{len(cat)} predictors")
-pd.DataFrame(results).set_index("model").round(3)
-```
+We also ran a model without lasso as to equalize the effect from our baseline (as lasso shrinks each coefficient differently for each regression) between the years to establish a trend for future prediction. These are the results of the 2005 regression.
 
 ```{python}
-# How cross-validation chose the Lasso penalty
-lm = lasso.named_steps["model"]
-alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
-mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
-```
+# Regression: every effect as a % difference vs the baseline person, with 95% intervals
+eff = effects_wls(A, y, w, MODEL_YEAR)
+eff["variable"] = eff["term"].str.split(" = ").str[0]
+eff["pct"] = np.exp(eff["log_effect"]) - 1
+eff["lo"] = np.exp(eff["log_effect"] - 1.96 * eff["se"]) - 1
+eff["hi"] = np.exp(eff["log_effect"] + 1.96 * eff["se"]) - 1
+eff = eff.sort_values(["variable", "pct"])
 
-```{python}
-# Largest Lasso coefficients and shuffle importance
-names = lasso.named_steps["pre"].get_feature_names_out()
-coefs = pd.Series(lm.coef_, index=pretty(names, cat))
-kept = coefs[coefs != 0]
-top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
-
-imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
-imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
-
-fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
-axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
-axes[0].axvline(0, color="#999999", lw=1)
-axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
-                  "blue = higher earnings, orange = lower")
-axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
-axes[0].tick_params(axis="y", labelsize=7)
-axes[1].barh(imp.index, imp.values, color=PALETTE[0])
-axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
-axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
-fig.tight_layout()
+order = [v for v in cat if v in set(eff["variable"])]
+fig, ax = plt.subplots(figsize=(11, 0.24 * len(eff) + 2))
+ypos, ylabels, yy = [], [], 0
+for i, v in enumerate(order):
+    rows = eff[eff["variable"] == v]
+    for _, r in rows.iterrows():
+        ypos.append(yy); ylabels.append(r["term"])
+        color = PALETTE[0] if r["pct"] > 0 else PALETTE[1]
+        ax.plot([r["lo"], r["hi"]], [yy, yy], color=color, lw=2, alpha=0.5)
+        ax.plot(r["pct"], yy, "o", ms=5, color=color, mec="white", mew=0.8)
+        yy += 1
+    yy += 0.8                                                    # gap between variables
+ax.axvline(0, color="#999999", lw=1)
+ax.set_yticks(ypos, ylabels, fontsize=7)
+ax.invert_yaxis()
+ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:+.0%}"))
+ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
+ax.set_title(f"ACS {MODEL_YEAR}: earnings vs the baseline person, holding everything else fixed (95% intervals)")
+fig.text(0.01, -0.01, "Baseline: man, white, HS diploma/GED, 40-44, office/admin, never married, no kids, South, "
+         "born in US, only English, no disability, private company.", fontsize=8, color=INK2)
 plt.show()
+
+(eff.assign(**{"effect": eff["pct"].map("{:+.1%}".format),
+               "95% interval": eff["lo"].map("{:+.1%}".format) + " to " + eff["hi"].map("{:+.1%}".format)})
+    .set_index("term")[["effect", "95% interval"]])
 ```
 
-```{python}
-# Largest Lasso coefficients and shuffle importance
-names = lasso.named_steps["pre"].get_feature_names_out()
-coefs = pd.Series(lm.coef_, index=pretty(names, cat))
-kept = coefs[coefs != 0]
-top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+## 4.4 Gaussian Process Forecasts
 
-imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
-imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
-
-fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
-axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
-axes[0].axvline(0, color="#999999", lw=1)
-axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
-                  "blue = higher earnings, orange = lower")
-axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
-axes[0].tick_params(axis="y", labelsize=7)
-axes[1].barh(imp.index, imp.values, color=PALETTE[0])
-axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
-axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
-fig.tight_layout()
-plt.show()
-```
-
-### 2024
-```{python}
-MODEL_YEAR = LATEST                # change to any year to look at it in depth
-A, y, w = build_year(MODEL_YEAR)
-cat = list(A.columns)
-A_tr, A_te, y_tr, y_te, w_tr, w_te = train_test_split(A, y, w, test_size=0.2, random_state=42)
-
-new_lasso = lambda: make_model(cat, [], LassoCV(cv=KFold(10, shuffle=True, random_state=42),
-                                                random_state=42, max_iter=50_000))
-new_ols = lambda: make_model(cat, [], LinearRegression())
-lasso = new_lasso().fit(A_tr, y_tr, model__sample_weight=w_tr)
-ols = new_ols().fit(A_tr, y_tr, model__sample_weight=w_tr)
-
-results = []
-for name, m, make in [("Lasso (10-fold CV picks the penalty)", lasso, new_lasso), ("Regression (no penalty)", ols, new_ols)]:
-    cv_pred = weighted_cv(make, A_tr, y_tr, w_tr)
-    te_pred = m.predict(A_te)
-    results.append({"model": name,
-                    "5-fold CV R² (log)": r2_score(y_tr, cv_pred, sample_weight=w_tr),
-                    "test R² (log)": r2_score(y_te, te_pred, sample_weight=w_te),
-                    "test median abs. error ($)": wmedian(np.abs(np.exp(te_pred) - np.exp(y_te)), w_te)})
-print(f"ACS {MODEL_YEAR}: {len(A):,} full-time workers 25-64 ({len(A_tr):,} train / {len(A_te):,} test), "
-      f"{len(cat)} predictors")
-pd.DataFrame(results).set_index("model").round(3)
-```
-
-```{python}
-# How cross-image.pngvalidation chose the Lasso penalty
-lm = lasso.named_steps["model"]
-alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
-mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
-```
-
-```{python}
-# Largest Lasso coefficients and shuffle importance
-names = lasso.named_steps["pre"].get_feature_names_out()
-coefs = pd.Series(lm.coef_, index=pretty(names, cat))
-kept = coefs[coefs != 0]
-top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
-
-imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
-imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
-
-fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
-axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
-axes[0].axvline(0, color="#999999", lw=1)
-axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
-                  "blue = higher earnings, orange = lower")
-axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
-axes[0].tick_params(axis="y", labelsize=7)
-axes[1].barh(imp.index, imp.values, color=PALETTE[0])
-axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
-axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
-fig.tight_layout()
-plt.show()
-```
-
-```{python}
-# Largest Lasso coefficients and shuffle importance
-names = lasso.named_steps["pre"].get_feature_names_out()
-coefs = pd.Series(lm.coef_, index=pretty(names, cat))
-kept = coefs[coefs != 0]
-top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
-
-imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
-imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
-
-fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
-axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
-axes[0].axvline(0, color="#999999", lw=1)
-axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
-                  "blue = higher earnings, orange = lower")
-axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
-axes[0].tick_params(axis="y", labelsize=7)
-axes[1].barh(imp.index, imp.values, color=PALETTE[0])
-axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
-axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
-fig.tight_layout()
-plt.show()
-```
-
-
-## 3.5 Where the effects are heading: Gaussian process trends and forecasts
-
-A GP with a straight-line mean (the line carries the trend forward; the GP captures the wiggles around it),
-fitted to each yearly effect with its standard error. Forecasts assume the recent trend continues, so treat
-them as "if nothing changes" scenarios.
+Since we found that the predictors of success are changing over time, we used Gaussian process forecasts to ask: if recent trends continue, what will matter in 2030, and how will the population fare? Our model projects that the gender wage gap will continue to close, that computer, math and management occupations will keep rising, that Hispanic workers' earnings will improve relative to white workers', and that the gap for Black workers will widen. Marriage will be associated with higher earnings, while young children at home will be associated with lower earnings. Master's and bachelor's degrees will remain important. At the current rate, the gender pay gap would not close until 2126.
 
 ```{python}
 FORECAST_TO = 2030
@@ -1298,8 +1191,77 @@ forecast_table.to_csv(OUT_DIR_MODELS / f"acs_effect_forecasts_{FORECAST_TO}.csv"
 forecast_table.apply(lambda c: c.map(lambda v: f"{v:+.1%}" if isinstance(v, float) else v))
 ```
 
-**Caveats**
 
-* Standard errors treat the sample as simple random; the ACS replicate weights would give somewhat wider intervals.
-* "Kids at home" counts any children in the household, not necessarily the person's own.
-* Forecasts extend the 2005-2024 trend; they can't anticipate shocks or policy changes.
+```{python}
+FORECAST_TO = 2126
+GP_ON = "effects"                      # "effects" (% vs baseline, recommended) or "lasso" (standardized Lasso coefs)
+TERMS = ["Sex = Women", "Education = Bachelor's", "Education = Master's", "Race = Black", "Race = Hispanic",
+         "Occupation = Computer & math", "Occupation = Management", "Marital status = Married",
+         "Kids at home = Under 6"]
+
+def gp_extrapolate(x, y, se, xs, h_grid=(3, 4, 6, 8, 12)):
+    """GP with a weighted straight-line mean. Band includes the uncertainty of the line itself."""
+    wts = 1 / np.maximum(se, 1e-6) ** 2
+    Xl = np.c_[np.ones_like(x), x - x.mean()]
+    cov_line = np.linalg.inv(Xl.T @ (Xl * wts[:, None]))
+    coef = cov_line @ Xl.T @ (wts * y)
+    resid = y - Xl @ coef
+    cov_line = cov_line * max(np.sum(wts * resid**2) / max(len(y) - 2, 1), 1.0)   # inflate if scatter > SE
+    h, a, tau = best_params(x, resid, se, h_grid)
+    mu_r, cov_r = gp_posterior(x, resid, se, xs, h, a, tau)
+    Xs = np.c_[np.ones_like(xs), xs - x.mean()]
+    return Xs @ coef + mu_r, np.sqrt(np.clip(np.diag(cov_r), 0, None) + np.einsum("ij,jk,ik->i", Xs, cov_line, Xs))
+
+if GP_ON == "effects":
+    src = effects_by_year.pivot(index="term", columns="year", values="log_effect")
+    src_se = effects_by_year.pivot(index="term", columns="year", values="se")
+    to_display = lambda v: np.exp(v) - 1                       # log points -> % difference
+    yfmt = plt.FuncFormatter(lambda v, _: f"{v:+.0%}")
+else:
+    src, src_se = lasso_by_year, lasso_by_year * 0
+    to_display = lambda v: v
+    yfmt = plt.FuncFormatter(lambda v, _: f"{v:+.2f}")
+
+terms = [t for t in TERMS if t in src.index]
+nrow = int(np.ceil(len(terms) / 3))
+fig, axes = plt.subplots(nrow, 3, figsize=(15, 3.6 * nrow), sharex=True)
+axes = np.atleast_1d(axes).ravel()
+forecast_rows = []
+for ax, term in zip(axes, terms):
+    s = src.loc[term].dropna()
+    se = src_se.loc[term].reindex(s.index)
+    ok = se.notna() & np.isfinite(s)
+    s, se = s[ok], se[ok]
+    x, y_ = s.index.to_numpy(float), s.to_numpy()
+    xs = np.linspace(x.min(), FORECAST_TO, 300)
+    mean, sd = gp_extrapolate(x, y_, se.to_numpy(), xs)
+    past, fut = xs <= x.max(), xs >= x.max()
+    ax.fill_between(xs, to_display(mean - 2 * sd), to_display(mean + 2 * sd), color=PALETTE[0], alpha=0.15, lw=0)
+    ax.plot(xs[past], to_display(mean[past]), color=PALETTE[0], lw=2)
+    ax.plot(xs[fut], to_display(mean[fut]), color=PALETTE[0], lw=2, ls="--")
+    ax.errorbar(x, to_display(y_), yerr=[to_display(y_) - to_display(y_ - 2 * se), to_display(y_ + 2 * se) - to_display(y_)],
+                fmt="o", ms=3.5, color=PALETTE[0], ecolor="#9dc8f7", elinewidth=1, mec="white", mew=0.8)
+    ax.axhline(0, color="#999999", lw=1)
+    ax.axvline(x.max(), color="#cccccc", lw=1, ls=":")
+    ax.set_title(term, fontsize=10)
+    ax.yaxis.set_major_formatter(yfmt)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    i_last = np.abs(xs - x.max()).argmin()
+    forecast_rows.append({"term": term, f"{int(x.min())}": to_display(y_[0]),
+                          f"{int(x.max())} (GP)": to_display(mean[i_last]),
+                          f"{FORECAST_TO} forecast": to_display(mean[-1]),
+                          f"{FORECAST_TO} 95% range": f"{to_display(mean[-1] - 2 * sd[-1]):+.1%} to "
+                                                      f"{to_display(mean[-1] + 2 * sd[-1]):+.1%}"})
+for ax in axes[len(terms):]:
+    ax.set_visible(False)
+fig.suptitle(f"Effect on earnings vs the baseline person, by year, with GP trend and forecast to {FORECAST_TO} "
+             "(dashed)", x=0.01, ha="left", fontsize=11, color=INK)
+fig.text(0.01, -0.01, "Dots = yearly estimate ± 2 SE (full-time year-round workers 25-64, all other variables held "
+         "fixed). Band = 95%. Forecast assumes the trend continues.", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+
+forecast_table = pd.DataFrame(forecast_rows).set_index("term")
+forecast_table.to_csv(OUT_DIR_MODELS / f"acs_effect_forecasts_{FORECAST_TO}.csv")
+forecast_table.apply(lambda c: c.map(lambda v: f"{v:+.1%}" if isinstance(v, float) else v))
+```
