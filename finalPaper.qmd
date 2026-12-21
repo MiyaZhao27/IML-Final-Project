@@ -20,6 +20,10 @@ The ACS 1-year PUMS data is a anonymous sample of the annual US Census Bureau da
 
 # Methodology
 
+The NSLY97 dataset is used to estimate the relationships between individual characteristics and adult income. After reading in the dataset, basic cleaning and preparation is done to remove missing values, clean up categorical data, and update variable names. Basic data exploration and scatter plots help visualize potential linear predictors, and basic linear regression models were built to understand variables' predictive ability. Additional models, including lasso-regularized regression, neural networks, and ***gradient boosted trees*** were trained on pre-processed data with cross validation and gradient descent. Visualizations model the training loss and predictions of the various models. Then, the models were evaluated on a held-out test set, using R-squared, mean absolute error, and root mean squared error to assess predictive accuracy.
+
+The ACS 1-year PUMS data extends the analysis to understand how the distribution of different variables change over time and model how the relationships between predictors and incomes change. Data was pulled via API, with relevant columns selected. Histograms illustrate the probability distribution of different variables; one was created per variable per year to understand their changes over time. Gaussian processes model the mean value of each variable in future years. Then, a separate regression model is fit for each year, and the coefficient of each variable in predicting income is modeled as a function of time via another Gaussian process. Finally, for a given future year, we extract the mean value of each variable and its coefficient to calculate the expected income of this average individual.
+
 # Results
 
 # AI Statement
