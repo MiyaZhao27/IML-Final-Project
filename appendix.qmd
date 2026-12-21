@@ -414,7 +414,7 @@ plt.show()
 
 ## 3.2 Largest Occupation Sectors 2005 vs 2024
 
-The most popular occupations in 2005 were office and admin, management, sales, production, and construction. In 2024, the people have shifted preference to management, office and admin, business and financial, sales, and healthcare. Management not only rose to the most popular position in 2024 but also saw a large growth in the share of women jumping from 14% to 42%. Industries like office and admin still stayed majority women.
+The most popular occupations in 2005 were office and admin, management, sales, production, and construction. In 2024, the people have shifted preference to management, office and admin, business and financial, sales, and healthcare. Management not only rose to the most popular position in 2024 but also saw a large growth in the share of women jumping from 34% to 42%. Industries like office and admin still stayed majority women.
 
 ```{python}
 TOP_N = 15
@@ -534,7 +534,7 @@ plt.show()
 
 ## 3.4 Top Occupations for Women Vs Men in 2024
 
-The most popular occupations for women in 2004 were registered nurses, school teachers, managers, customer service representatives, secretaries, and accountants. For men, the most popular occupations were drivers, managers, software developers, retail workers, and construction. It seems like in the past 20 years, the healthcare and education industry has risen in popularity for women and software has become a big industry for men.
+The most popular occupations for women in 2024 were registered nurses, school teachers, managers, customer service representatives, secretaries, and accountants. For men, the most popular occupations were drivers, managers, software developers, retail workers, and construction. It seems like in the past 20 years, the healthcare and education industry has risen in popularity for women and software has become a big industry for men.
 
 ```{python}
 #| results: hide
@@ -898,7 +898,7 @@ pd.DataFrame({yr: {f"ratio at {a}": mid[np.abs(xs_age - a).argmin()] for a in (2
 
 ## 4.3 Race Gaps in Household Income Through Time
 
-This was calculated by median household income of each group ÷ non-Hispanic white households. All communities have been on a rise but Asian, Hispanic, and Other populations seem to be at a steeper rise.
+This was calculated by median household income in 2024 dollars by householder race, fitted with a separate GP per group. All communities have been on a rise but Asian, Hispanic, and Other populations seem to be at a steeper rise.
 
 ```{python}
 hh = households[households["HINCP_real"].notna()][["year", "Race", "HINCP_real", "WGTP"]]
@@ -1248,6 +1248,7 @@ We also ran a model without lasso as to equalize the effect from our baseline (a
 ```{python}
 #| results: hide
 # Regression: every effect as a % difference vs the baseline person, with 95% intervals
+MODEL_YEAR = 2005
 eff = effects_wls(A, y, w, MODEL_YEAR)
 eff["variable"] = eff["term"].str.split(" = ").str[0]
 eff["pct"] = np.exp(eff["log_effect"]) - 1
