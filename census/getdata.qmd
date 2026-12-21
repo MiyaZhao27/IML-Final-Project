@@ -94,3 +94,23 @@ for year, df in datasets.items():
 
 d_all.to_csv("acs_all_years.csv", index=False)
 ```
+
+```{python}
+import pandas as pd
+
+years = [2005, 2010, 2015, 2019, 2024]
+datasets = {y: pd.read_csv(f"acs_{y}.csv", dtype={"SERIALNO": str}) for y in years}
+
+for year, df in datasets.items():
+    df.to_parquet(f"acs_{year}.parquet", index=False)
+
+d_all = pd.concat(datasets.values(), ignore_index=True)
+d_all.to_parquet("acs_all_years.parquet", index=False)
+```
+
+```{python}
+import sys, platform, sysconfig
+print(sys.version)
+print(platform.architecture())
+print(sysconfig.get_config_var("Py_GIL_DISABLED"))
+```
