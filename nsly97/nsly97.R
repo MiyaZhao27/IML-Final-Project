@@ -446,4 +446,4 @@ table(new_data$college_major, useNA = "ifany")
 
 
 write.csv(new_data, "nsly97cleaned.csv", row.names = FALSE)
-
+lasso_coefs
