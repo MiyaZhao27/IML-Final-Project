@@ -8,14 +8,14 @@ format:
 
 **Data**
 
-* `acs_pums/acs_YYYY.parquet`: ACS 1-year samples 2005-2024, made by `acs_data_pull.qmd`.
-* `nsly97cleaned.csv`: the team's cleaned NLSY97 file (looked for in this folder and in `nsly97/`).
+- `acs_pums/acs_YYYY.parquet`: ACS 1-year samples 2005-2024, made by `acs_data_pull.qmd`.
+- `nsly97cleaned.csv`: the team's cleaned NLSY97 file (looked for in this folder and in `nsly97/`).
 
 **Sections**
 
-1. Exploration: how gender, age, race and education relate to income and wealth.
-2. Trends over time with Gaussian processes (culture shifts, with uncertainty).
-3. Modeling: Lasso on NLSY97, how representative NLSY97 is, and moving models between the two datasets.
+1.  Exploration: how gender, age, race and education relate to income and wealth.
+2.  Trends over time with Gaussian processes (culture shifts, with uncertainty).
+3.  Modeling: Lasso on NLSY97, how representative NLSY97 is, and moving models between the two datasets.
 
 Every ACS number is **weighted** (`PWGTP` for people, `WGTP` for households). Incomes are in 2024 dollars.
 
@@ -224,8 +224,7 @@ plt.show()
 
 ## 1.3 Top careers for women and for men
 
-Detailed occupations (SOC codes) of full-time year-round workers 25-64 in the latest year.
-Names come from the Census API; if it can't be reached, the chart shows the code and its major group.
+Detailed occupations (SOC codes) of full-time year-round workers 25-64 in the latest year. Names come from the Census API; if it can't be reached, the chart shows the code and its major group.
 
 ```{python}
 LATEST = int(d["year"].max())
@@ -333,8 +332,6 @@ fig.tight_layout()
 plt.show()
 ```
 
-
-
 ```{python}
 # ---- Pay gaps inside each occupation group: by sex and by race (latest year) ----
 MIN_N = 30          # hide a group in an occupation if fewer people than this are in the sample
@@ -391,7 +388,6 @@ fig.tight_layout()
 plt.show()
 ```
 
-
 ```{python}
 # HUPAC: 1 = kids under 6 only, 2 = kids 6-17 only, 3 = both, 4 = no kids (household level)
 KIDS = {1: "Kids under 6", 3: "Kids under 6", 2: "Kids 6-17 only", 4: "No kids"}
@@ -419,13 +415,9 @@ fig.tight_layout()
 plt.show()
 ```
 
-
 # 2. Trends over time: Gaussian processes
 
-Same method as the class demo (`gp_demo.ipynb`): squared-exponential kernel, posterior mean
-`Ks.T K⁻¹ (y − μ)` and covariance `Kss − Ks.T K⁻¹ Ks`. Upgrades: each point's own noise
-(its bootstrap standard error) plus a learned extra noise `tau`, the bandwidth `h` chosen by marginal
-likelihood, and leave-one-out tests to flag years the other years can't explain.
+Same method as the class demo (`gp_demo.ipynb`): squared-exponential kernel, posterior mean `Ks.T K⁻¹ (y − μ)` and covariance `Kss − Ks.T K⁻¹ Ks`. Upgrades: each point's own noise (its bootstrap standard error) plus a learned extra noise `tau`, the bandwidth `h` chosen by marginal likelihood, and leave-one-out tests to flag years the other years can't explain.
 
 ## 2.0 GP functions
 
@@ -545,7 +537,6 @@ plt.show()
 pd.DataFrame(flags, columns=["series", "year", "z"])
 ```
 
-
 ## 2.3 Where in a career does the gap open? (2005 vs latest year)
 
 ```{python}
@@ -636,9 +627,7 @@ plt.show()
 
 ## 2.5 Trend summary: what changed, with uncertainty
 
-Change in the GP curve from the first to the last year. "Clear change" = the 95% interval excludes zero.
-These are the caveats to carry into the models: a predictor's effect in 1997-born NLSY data may not
-match today's population if its trend below shows a clear change.
+Change in the GP curve from the first to the last year. "Clear change" = the 95% interval excludes zero. These are the caveats to carry into the models: a predictor's effect in 1997-born NLSY data may not match today's population if its trend below shows a clear change.
 
 ```{python}
 pd.DataFrame(TRENDS)
@@ -648,17 +637,12 @@ pd.DataFrame(TRENDS)
 
 Plan:
 
-1. **NLSY97 Lasso**: which childhood and young-adult factors predict adult income? (10-fold CV)
-2. **Is NLSY97 representative?** Compare it with the same birth cohort in the ACS.
-3. **Move models between datasets** using only variables both have:
-   NLSY97 → ACS, and ACS → NLSY97. Which direction works better, and how much does
-   childhood information (test scores, parents' education, …) add beyond what a census can see?
-4. **Adjust for trends**: use the NLSY97 model to predict 2024 incomes, with and without
-   the GP trend adjustment from Section 2.
+1.  **NLSY97 Lasso**: which childhood and young-adult factors predict adult income? (10-fold CV)
+2.  **Is NLSY97 representative?** Compare it with the same birth cohort in the ACS.
+3.  **Move models between datasets** using only variables both have: NLSY97 → ACS, and ACS → NLSY97. Which direction works better, and how much does childhood information (test scores, parents' education, …) add beyond what a census can see?
+4.  **Adjust for trends**: use the NLSY97 model to predict 2024 incomes, with and without the GP trend adjustment from Section 2.
 
-Income is modeled as **log income for people with positive income**. Income is very skewed and the two
-surveys top-code high incomes differently; the log scale handles both. R² is reported on the log scale;
-errors in dollars use the back-transformed prediction (roughly the predicted median).
+Income is modeled as **log income for people with positive income**. Income is very skewed and the two surveys top-code high incomes differently; the log scale handles both. R² is reported on the log scale; errors in dollars use the back-transformed prediction (roughly the predicted median).
 
 ## 3.0 NLSY97 settings (check these against your codebook)
 
@@ -801,9 +785,7 @@ plt.show()
 
 ## 3.2 Is NLSY97 representative? Compare with the same birth cohort in the ACS
 
-NLSY97 (nationally representative sample only) vs ACS people born in the same years, in the ACS year
-whose income period matches. NLSY's region is the region at age 12; the closest ACS match is the
-region of the state of birth.
+NLSY97 (nationally representative sample only) vs ACS people born in the same years, in the ACS year whose income period matches. NLSY's region is the region at age 12; the closest ACS match is the region of the state of birth.
 
 ```{python}
 STATE_REGION = {}
@@ -893,8 +875,7 @@ qtab.apply(lambda col: col.map(lambda v: f"${v:,.0f}"))
 
 ## 3.3 Moving models between the datasets
 
-Shared variables only: sex, race/ethnicity, highest degree, childhood (NLSY) / birth (ACS) region, age.
-Variables with no close match in the ACS (test scores, parents' education, school type, …) are dropped.
+Shared variables only: sex, race/ethnicity, highest degree, childhood (NLSY) / birth (ACS) region, age. Variables with no close match in the ACS (test scores, parents' education, school type, …) are dropped.
 
 ```{python}
 SHARED_CAT = ["sex_s", "race_s", "degree_s", "region_s"]
@@ -965,19 +946,13 @@ plt.show()
 
 **Reading 3.3**
 
-* **Value of childhood information** = R² of "all NLSY variables" − R² of "shared variables" (both on NLSY).
-  That's what test scores, parents' education etc. explain beyond what a census can see.
-* **Which direction transfers better?** Compare each transfer row with the in-dataset CV row for the
-  dataset it is tested on. A small drop = the relationships hold in both datasets.
-* **Mean bias** ≠ 0 means one dataset's incomes sit higher overall (different income definitions,
-  top-coding, or who is in each sample).
+- **Value of childhood information** = R² of "all NLSY variables" − R² of "shared variables" (both on NLSY). That's what test scores, parents' education etc. explain beyond what a census can see.
+- **Which direction transfers better?** Compare each transfer row with the in-dataset CV row for the dataset it is tested on. A small drop = the relationships hold in both datasets.
+- **Mean bias** ≠ 0 means one dataset's incomes sit higher overall (different income definitions, top-coding, or who is in each sample).
 
 ## 3.4 Predicting 2024 incomes with the NLSY model, adjusted for trends
 
-The NLSY model describes people born 1980-84 around age ~38. To predict **2024** incomes for people of
-that same age (born later), shift each prediction by how median log income for that age and sex has
-changed, using a GP **forecast** fitted only to years up to the NLSY year (no peeking at 2024).
-The "actual 2024 medians" row uses the real change, as an upper bound on what a trend adjustment can do.
+The NLSY model describes people born 1980-84 around age \~38. To predict **2024** incomes for people of that same age (born later), shift each prediction by how median log income for that age and sex has changed, using a GP **forecast** fitted only to years up to the NLSY year (no peeking at 2024). The "actual 2024 medians" row uses the real change, as an upper bound on what a trend adjustment can do.
 
 ```{python}
 age_lo, age_hi = int(nl["age"].min()), int(nl["age"].max())
@@ -1059,8 +1034,7 @@ summary.round(3)
 
 **Caveats to state in the write-up**
 
-* All results are associations, not causes.
-* NLSY97 is one birth cohort (1980-84); Section 2 shows which relationships have shifted since.
-* NLSY region is region at age 12; ACS uses state of birth (immigrants have none and count as "Missing").
-* NLSY sampling weights aren't in the cleaned file, so NLSY results are unweighted
-  (the representativeness check uses only the nationally representative sample).
+- All results are associations, not causes.
+- NLSY97 is one birth cohort (1980-84); Section 2 shows which relationships have shifted since.
+- NLSY region is region at age 12; ACS uses state of birth (immigrants have none and count as "Missing").
+- NLSY sampling weights aren't in the cleaned file, so NLSY results are unweighted (the representativeness check uses only the nationally representative sample).

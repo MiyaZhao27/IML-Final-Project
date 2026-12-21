@@ -1,20 +1,26 @@
 ---
 title: "S&DS 365 Final Project"
 author: Eleanor Ohm, Annie Ye, Miya Zhao
-format: pdf
+format:
+  pdf:
+    geometry:
+      - top=1.5in
+      - bottom=1.5in
+      - left=1.5in
+      - right=1.5in
 number-sections: true
 documentclass: article
 ---
 
 # Problem Statement
 
-Although income is often utilized a generalized measure of individual effort and success, it often reflects much more and is shaped by factors beyond one's control, including family background, childhood, and available opportunity. As such, disparities in income may reflect inequalities in childhood circumstances. Furthermore, as the demographic of our population evolves and the resources available spread, the distribution of future economic classes may change. This project aims to identify the most important predictors of an individual's success and analyze historical changes in these variable's distributions to gain a better understanding of future economic outcomes.
+Although income is often used as a generalized measure of individual success, it is often heavily shaped by factors beyond one's control, including family background, childhood, and available opportunity. As such, income disparities may really reflect inequalities in childhood circumstances. As our population demographic evolves and resources spread, the distribution of future economic classes may change. This project aims to identify the most important predictors of an individual's success and analyze historical changes in these variable's distributions to gain a better understanding of future economic outcomes.
 
 # Data
 
 This study uses the NSLY97 dataset to understand factors influencing future earnings and the United States Census Bureau's American Community Survey (ACS) 1-year estimates Public Use Microdata Sample (PUMS).
 
-NSLY97 is a national longitudinal survey of a representative sample of 8984 men and women living in the United States born between 1980 and 1984. The survey began in 1997, when participants were between the ages of 12 and 16, and conducted interviews annually and biannually since then. The interviews focused on collecting extensive information on the participants' labor market behavior and educational experiences, while also understanding their family and community backgrounds to understand the impact of these environmental factors. The study focuses on determining how youth experiences impact career.
+NSLY97 is a national longitudinal survey of a representative sample of 8984 men and women living in the United States born between 1980 and 1984. The survey began in 1997, when participants were aged 12 to 16. Interviews were conducted annually and biannually since, focused on collecting extensive information on the participants' labor market behavior and educational experiences. The survey also aimed to understand the impact of family and community backgrounds on future career.
 
 The ACS 1-year PUMS data is a anonymous sample of the annual US Census Bureau data, representing about \~1% of the US population. It contains demographic, geographic, educational, family-level/household, and income information, and much more. Only PUMS data from ***2005 to 2024*** was used, selecting only variables with potential relevance for predicting income.
 
@@ -26,4 +32,12 @@ The ACS 1-year PUMS data extends the analysis to understand how the distribution
 
 # Results
 
+Linear regression with regularization identified highest degree earned as the strongest predictor of income. Trailing much further behind but still significant were gender and ASVAB (the survey's own math and verbal test) result, and all other predictors had negligible effect. The simple linear model accounts for approximately 20% of the variation in the data. Simple neural networks and gradient boosted trees performing similarly, indicating that there is little additional information to be gained via nonlinear relationships.
+
+Analysis of the ACS 1-year PUMS data reveals several notable economic and demographic trends. Unemployment has declined while women attain higher education, contributing to a closing gender pay gap. Race-based income gaps have shrunk for Asian and Hispanic populations compared to White, while Black households still fall behind. Occupations of the higher earners tend to be within management, technology, finance, and healthcare, while education and sanitation are still associated with low earnings. The data also suggest that there may be other measures of success, as even populations experiencing higher earnings (e.g. Asian) still fall behind White counterparts on other wealth indicators (e.g. household ownership). Overall, these changes suggest progression toward greater economic equality, although certain disparities still persist.
+
+In terms of predictive ability, educational level dominated in past years, followed by occupation, sex, and age. In recent years,
+
 # AI Statement
+
+No AI used in write up. Minimal usage for code syntax, debugging, and exploring techniques not covered in class.
