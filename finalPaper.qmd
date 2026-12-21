@@ -8,6 +8,8 @@ documentclass: article
 
 # Problem Statement
 
+Although income is often utilized a generalized measure of individual effort and success, it often reflects much more and is shaped by factors beyond one's control, including family background, childhood, and available opportunity. As such, disparities in income may reflect inequalities in childhood circumstances. Furthermore, as the demographic of our population evolves and the resources available spread, the distribution of future economic classes may change. This project aims to identify the most important predictors of an individual's success and analyze historical changes in these variable's distributions to gain a better understanding of future economic outcomes.
+
 # Data
 
 # Methodology
