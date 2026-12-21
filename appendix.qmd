@@ -1,0 +1,1305 @@
+---
+title: "Final Appendix"
+format:
+  html:
+    fig-width: 10
+    toc: true
+---
+
+```{python}
+# pip install pandas pyarrow numpy scipy scikit-learn matplotlib requests
+import io
+import re
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+import requests
+import matplotlib.pyplot as plt
+from scipy.spatial.distance import cdist
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.inspection import permutation_importance
+from sklearn.linear_model import LassoCV, LinearRegression
+from sklearn.metrics import mean_absolute_error, r2_score
+from sklearn.model_selection import KFold, cross_val_predict, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+DATA_DIR = Path("acs_pums")
+YEARS = range(2005, 2025)
+BASE_YEAR = 2024
+REPS = 30                      # bootstrap resamples for GP error bars (lower = faster)
+rng = np.random.default_rng(0)
+
+# ---- style: one palette, fixed order, quiet axes ----
+PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+MEN, WOMEN = PALETTE[0], PALETTE[3]
+RED, INK, INK2, GRID = "#dc3c3d", "#191919", "#666666", "#e6e6e6"
+plt.rcParams.update({
+    "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#cccccc",
+    "axes.labelcolor": INK2, "axes.titlecolor": INK, "axes.titlesize": 11, "axes.titlelocation": "left",
+    "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": 8, "ytick.labelsize": 8,
+    "axes.grid": True, "axes.grid.axis": "y", "grid.color": GRID, "grid.linewidth": 0.8,
+    "legend.frameon": False, "legend.fontsize": 9, "legend.labelcolor": INK2,
+    "lines.linewidth": 2, "figure.dpi": 110,
+})
+pct = plt.FuncFormatter(lambda v, _: f"{v:.1%}".replace(".0%", "%"))
+dollars = plt.FuncFormatter(lambda v, _: f"${v/1000:,.0f}k")
+millions = plt.FuncFormatter(lambda v, _: f"{v/1e6:,.0f}M")
+times = plt.FuncFormatter(lambda v, _: f"{v:.2f}")
+```
+
+```{python}
+# ---- CPI-U for inflation: FRED, or built-in BLS annual averages if FRED refuses ----
+CPI_U_ANNUAL = {   # BLS series CUUR0000SA0, annual averages, 1982-84 = 100
+    2004: 188.9, 2005: 195.3, 2006: 201.6, 2007: 207.342, 2008: 215.303, 2009: 214.537,
+    2010: 218.056, 2011: 224.939, 2012: 229.594, 2013: 232.957, 2014: 236.736, 2015: 237.017,
+    2016: 240.007, 2017: 245.120, 2018: 251.107, 2019: 255.657, 2020: 258.811, 2021: 270.970,
+    2022: 292.655, 2023: 304.702, 2024: 313.689,
+}
+
+def load_cpi():
+    try:
+        r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL",
+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+        r.raise_for_status()
+        s = pd.read_csv(io.StringIO(r.text), index_col=0, parse_dates=True).iloc[:, 0]
+        s = pd.to_numeric(s, errors="coerce").dropna()
+        return s.groupby(s.index.year).mean()
+    except Exception as e:
+        print(f"Couldn't download CPI from FRED ({type(e).__name__}); using built-in BLS annual averages.")
+        return pd.Series(CPI_U_ANNUAL)
+
+cpi = load_cpi()
+```
+
+```{python}
+# ---- Load the ACS years (only the columns used here) ----
+ACS_COLS = ["SERIALNO", "SPORDER", "year", "PWGTP", "WGTP", "SEX", "AGEP", "RAC1P", "HISP", "POBP",
+            "SCHL", "ESR", "WKHP", "WKW", "WKWN", "PERNP", "WAGP", "HINCP", "ADJINC", "ADJUST",
+            "TEN", "HUPAC", "occ_code"]
+files = {int(m[1]): f for f in DATA_DIR.glob("acs_*.parquet")
+         if (m := re.fullmatch(r"acs_(\d{4})\.parquet", f.name)) and int(m[1]) in YEARS}
+d = pd.concat([pd.read_parquet(files[y], columns=[c for c in ACS_COLS if c in pq.read_schema(files[y]).names])
+               for y in sorted(files)], ignore_index=True)
+d["year"] = d["year"].astype(int)
+print("ACS years loaded:", [int(y) for y in sorted(files)])
+```
+
+```{python}
+# ---- Harmonize: columns that are missing, renamed or recoded in some years ----
+def col(name):
+    return d[name] if name in d else pd.Series(np.nan, index=d.index)
+
+d["ADJINC"] = col("ADJINC").fillna(col("ADJUST")).fillna(1_000_000)
+d.loc[d["ADJINC"] < 100, "ADJINC"] *= 1_000_000                  # factor stored as 1.015 instead of 1015000
+d["SPORDER"] = col("SPORDER").fillna(d.groupby(["year", "SERIALNO"]).cumcount() + 1)
+
+to_real = d["ADJINC"] / 1e6 * d["year"].map(cpi[BASE_YEAR] / cpi)  # survey-year dollars -> 2024 dollars
+for v in ["PERNP", "WAGP", "HINCP"]:
+    d[f"{v}_real"] = col(v) * to_real
+
+d["Sex"] = d["SEX"].map({1: "Men", 2: "Women"})
+d["Race"] = np.select(
+    [d["HISP"] > 1, d["RAC1P"] == 1, d["RAC1P"] == 2, d["RAC1P"] == 6],
+    ["Hispanic", "White (non-Hisp.)", "Black (non-Hisp.)", "Asian (non-Hisp.)"], default="Other (non-Hisp.)")
+RACE_ORDER = ["White (non-Hisp.)", "Hispanic", "Black (non-Hisp.)", "Asian (non-Hisp.)", "Other (non-Hisp.)"]
+
+# Education: SCHL was recoded in 2008
+old = d["year"] < 2008
+S = d["SCHL"]
+d["Education"] = np.select(
+    [old & (S <= 8), old & (S == 9), old & S.between(10, 12), old & (S == 13), old & (S >= 14),
+     ~old & (S <= 15), ~old & S.between(16, 17), ~old & S.between(18, 20), ~old & (S == 21), ~old & (S >= 22)],
+    ["No HS diploma", "HS diploma", "Some college", "Bachelor's", "Graduate"] * 2, default=None)
+EDU_ORDER = ["No HS diploma", "HS diploma", "Some college", "Bachelor's", "Graduate"]
+d["ba_plus"] = d["Education"].isin(["Bachelor's", "Graduate"])
+
+# Worked 50+ weeks. WKW: 2005-2007 = number of weeks | 2008-2018 = category (1 = 50-52) | 2019+: WKWN
+wkw, wkwn = col("WKW"), col("WKWN")
+full_year = (wkwn >= 50) | ((d["year"] < 2008) & (wkw >= 50)) | ((d["year"] >= 2008) & (wkw == 1))
+d["ftyr"] = d["AGEP"].between(25, 64) & (d["WKHP"] >= 35) & full_year & (d["PERNP_real"] > 0)
+
+d["AgeGroup"] = pd.cut(d["AGEP"], [24, 34, 44, 54, 64], labels=["25-34", "35-44", "45-54", "55-64"])
+households = d[(d["SPORDER"] == 1) & (d["WGTP"] > 0)]            # one row per household (the householder)
+```
+
+```{python}
+def wmedian(x, w):
+    x, w = np.asarray(x, float), np.asarray(w, float)
+    m = ~np.isnan(x) & ~np.isnan(w)
+    x, w = x[m], w[m]
+    if len(x) == 0:
+        return np.nan
+    o = np.argsort(x)
+    cw = np.cumsum(w[o])
+    return x[o][np.searchsorted(cw, cw[-1] / 2)]
+
+def by_year(df, fn, group=None):
+    """Apply fn(sub_df) per year (and per group) -> wide table: rows = year, columns = group."""
+    keys = ["year"] + ([group] if group else [])
+    out = df.groupby(keys, observed=True).apply(fn)
+    return out.unstack(group) if group else out.to_frame("All")
+
+def line_chart(ax, table, title, fmt=None, order=None, end_labels=True, colors=None):
+    """Lines over time, one per column; labeled at the right end when there are 4 or fewer."""
+    cols = [c for c in (order or table.columns) if c in table.columns]
+    for i, c in enumerate(cols):
+        s = table[c].dropna()
+        color = (colors or {}).get(c, PALETTE[i])
+        ax.plot(s.index, s.values, color=color, marker="o", ms=3.5, label=c)
+        if len(cols) <= 4 and end_labels:
+            ax.annotate(c, (s.index[-1], s.values[-1]), xytext=(6, 0), textcoords="offset points",
+                        va="center", fontsize=8, color=INK2)
+    ax.set_title(title)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    if fmt:
+        ax.yaxis.set_major_formatter(fmt)
+    if 2020 not in table.index:
+        ax.axvspan(2019.5, 2020.5, color="#f2f2f2", lw=0, zorder=0)
+    if len(cols) > 4 or not end_labels:
+        ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
+
+SEX_COLORS = {"Men": MEN, "Women": WOMEN}
+
+# Used by several sections below
+LATEST = int(d["year"].max())
+SOC_GROUPS = {
+    "11": "Management", "13": "Business & financial", "15": "Computer & math", "17": "Architecture & engineering",
+    "19": "Science", "21": "Community & social service", "23": "Legal", "25": "Education",
+    "27": "Arts, media & sports", "29": "Healthcare practitioners", "31": "Healthcare support",
+    "33": "Protective service", "35": "Food service", "37": "Cleaning & grounds", "39": "Personal care",
+    "41": "Sales", "43": "Office & admin", "45": "Farming & forestry", "47": "Construction",
+    "49": "Installation & repair", "51": "Production", "53": "Transportation", "55": "Military",
+}
+
+def soc_labels(year):
+    """Occupation names for SOC codes, from the Census PUMS API's value labels."""
+    try:
+        r = requests.get(f"https://api.census.gov/data/{year}/acs/acs1/pums/variables/SOCP.json", timeout=10)
+        r.raise_for_status()
+        items = r.json()["values"]["item"]
+        return {k.strip(): re.sub(r"^[A-Z]{3}-", "", v).strip() for k, v in items.items()}
+    except Exception as e:
+        print(f"Couldn't get occupation names from the Census API ({type(e).__name__}); showing codes.")
+        return {}
+
+labels = soc_labels(LATEST)
+
+def occ_name(code):
+    name = labels.get(code)
+    if name:
+        return name if len(name) <= 45 else name[:43] + "…"
+    return f"{SOC_GROUPS.get(code[:2], 'Other')} ({code})"
+```
+
+# 1. Exploration
+
+## 1.1 The Big Picture: Population and Income Trends 2005-2024
+
+```{python}
+adults = d[d["AGEP"] >= 25]
+workers = d[d["AGEP"].between(25, 64) & (d["PERNP_real"] > 0)]
+lf = d[d["ESR"].isin([1, 2, 3])]                                   # civilian labor force
+
+def share(mask_col):
+    return lambda g: np.average(g[mask_col], weights=g["PWGTP"])
+
+race_share = (d.groupby(["year", "Race"])["PWGTP"].sum().unstack("Race"))
+race_share = race_share.div(race_share.sum(axis=1), axis=0)
+
+fig, axes = plt.subplots(4, 2, figsize=(13, 15))
+line_chart(axes[0, 0], by_year(d, lambda g: g["PWGTP"].sum()), "Population (weighted)", millions)
+line_chart(axes[0, 1], race_share, "Population share by race and ethnicity", pct, order=RACE_ORDER)
+line_chart(axes[1, 0], by_year(workers, lambda g: wmedian(g["PERNP_real"], g["PWGTP"]), "Sex"),
+           "Median earnings, ages 25-64 with earnings", dollars, colors=SEX_COLORS)
+line_chart(axes[1, 1], by_year(workers, lambda g: wmedian(g["PERNP_real"], g["PWGTP"]), "Race"),
+           "Median earnings by race, ages 25-64 with earnings", dollars, order=RACE_ORDER)
+line_chart(axes[2, 0], by_year(workers, lambda g: wmedian(g["PERNP_real"], g["PWGTP"]), "Education"),
+           "Median earnings by education, ages 25-64 with earnings", dollars, order=EDU_ORDER)
+line_chart(axes[2, 1], by_year(adults, share("ba_plus"), "Sex"),
+           "Bachelor's degree or more, adults 25+", pct, colors=SEX_COLORS)
+line_chart(axes[3, 0], by_year(households, lambda g: wmedian(g["HINCP_real"], g["WGTP"]), "Race"),
+           "Median household income by householder race", dollars, order=RACE_ORDER)
+line_chart(axes[3, 1], by_year(lf, lambda g: np.average(g["ESR"] == 3, weights=g["PWGTP"]), "Sex"),
+           "Unemployment rate, 16+", pct, colors=SEX_COLORS)
+fig.text(0.01, -0.01, "Grey bar = 2020 (no standard ACS release). Incomes in 2024 dollars (CPI-U).",
+         fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+```
+
+## 1.2 Largest Occupation Sectors 2005 vs 2024
+
+```{python}
+TOP_N = 15
+LEVEL = "major"        # "major" = broad groups (recommended across years); "detailed" = specific jobs
+COMPARE = [y for y in (2005, LATEST) if y in d["year"].unique()]
+
+def occ_counts(year):
+    """Weighted number of full-time workers by occupation and sex in one year."""
+    occ = d[(d["year"] == year) & d["ftyr"] & d["occ_code"].notna()].copy()
+    code = occ["occ_code"].astype(str).str.replace("-", "").str.strip()
+    occ["occ"] = code.str[:2].map(SOC_GROUPS).fillna("Other") if LEVEL == "major" else code.map(occ_name)
+    counts = occ.groupby(["occ", "Sex"])["PWGTP"].sum().unstack("Sex", fill_value=0)
+    counts["total"] = counts.get("Men", 0) + counts.get("Women", 0)
+    return counts.sort_values("total", ascending=False).head(TOP_N).iloc[::-1]     # biggest at the top
+
+all_counts = {yr: occ_counts(yr) for yr in COMPARE}
+xmax = 1.12 * max(c["total"].max() for c in all_counts.values())                   # same scale in both panels
+mfmt = plt.FuncFormatter(lambda v, _: f"{v / 1e6:.0f}M" if xmax >= 5e6 else f"{v / 1e6:.1f}M")
+
+fig, axes = plt.subplots(1, len(COMPARE), figsize=(18, 0.42 * TOP_N + 1.6), gridspec_kw={"wspace": 0.55})
+for ax, yr in zip(np.atleast_1d(axes), COMPARE):
+    counts = all_counts[yr]
+    y = np.arange(len(counts))
+    ax.set_axisbelow(True)
+    ax.barh(y, counts["Men"], color=MEN, height=0.7, label="Men", edgecolor="white", linewidth=2)
+    ax.barh(y, counts["Women"], left=counts["Men"], color=WOMEN, height=0.7, label="Women",
+            edgecolor="white", linewidth=2)
+    for yi, (m, w, t) in enumerate(zip(counts["Men"], counts["Women"], counts["total"])):
+        if m >= 0.06 * xmax:                                       # % of the occupation, inside each segment
+            ax.text(m / 2, yi, f"{m / t:.0%}", ha="center", va="center", color="white", fontsize=8, fontweight="bold")
+        if w >= 0.06 * xmax:
+            ax.text(m + w / 2, yi, f"{w / t:.0%}", ha="center", va="center", color="white", fontsize=8, fontweight="bold")
+        ax.annotate(f"{t / 1e6:.1f}M", (t, yi), xytext=(5, 0), textcoords="offset points",
+                    va="center", fontsize=8, color=INK2)
+    ax.set_yticks(y, counts.index, fontsize=8)
+    ax.set_xlim(0, xmax)
+    ax.xaxis.set_major_formatter(mfmt)
+    ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
+    ax.set_title(f"{yr}")
+handles, labels_ = np.atleast_1d(axes)[0].get_legend_handles_labels()
+fig.legend(handles, labels_, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.06))
+fig.suptitle(f"The {TOP_N} largest occupations, {COMPARE[0]} vs {COMPARE[-1]}: number of full-time workers, "
+             "split by sex", x=0.01, ha="left", fontsize=11, color=INK)
+fig.text(0.01, -0.09, "Full-time year-round workers aged 25-64. Bar length = number of workers (same scale in both "
+         "years); % inside = share of that occupation who are men / women.", fontsize=8, color=INK2)
+plt.show()
+```
+
+
+## 1.3 Top Occupations for Women Vs Men in 2005
+
+```{python}
+LATEST_1 = 2005
+TOP_N = 12
+SOC_GROUPS = {
+    "11": "Management", "13": "Business & financial", "15": "Computer & math", "17": "Architecture & engineering",
+    "19": "Science", "21": "Community & social service", "23": "Legal", "25": "Education",
+    "27": "Arts, media & sports", "29": "Healthcare practitioners", "31": "Healthcare support",
+    "33": "Protective service", "35": "Food service", "37": "Cleaning & grounds", "39": "Personal care",
+    "41": "Sales", "43": "Office & admin", "45": "Farming & forestry", "47": "Construction",
+    "49": "Installation & repair", "51": "Production", "53": "Transportation", "55": "Military",
+}
+
+def soc_labels(year):
+    """Occupation names for SOC codes, from the Census PUMS API's value labels."""
+    try:
+        r = requests.get(f"https://api.census.gov/data/{year}/acs/acs1/pums/variables/SOCP.json", timeout=10)
+        r.raise_for_status()
+        items = r.json()["values"]["item"]
+        return {k.strip(): re.sub(r"^[A-Z]{3}-", "", v).strip() for k, v in items.items()}
+    except Exception as e:
+        print(f"Couldn't get occupation names from the Census API ({type(e).__name__}); showing codes.")
+        return {}
+
+labels = soc_labels(LATEST_1)
+ft_latest = d[(d["year"] == LATEST_1) & d["ftyr"] & d["occ_code"].notna()].copy()
+ft_latest["occ_code"] = ft_latest["occ_code"].astype(str).str.strip()
+
+def occ_name(code):
+    name = labels.get(code)
+    if name:
+        return name if len(name) <= 45 else name[:43] + "…"
+    return f"{SOC_GROUPS.get(code[:2], 'Other')} ({code})"
+
+top = {}
+for sex in ["Women", "Men"]:
+    g = ft_latest[ft_latest["Sex"] == sex]
+    s = g.groupby("occ_code")["PWGTP"].sum() / g["PWGTP"].sum()
+    top[sex] = s.sort_values(ascending=False).head(TOP_N)
+
+fig, (axw, axm) = plt.subplots(1, 2, figsize=(14, 0.42 * TOP_N + 1.5))
+for ax, sex, color in [(axw, "Women", WOMEN), (axm, "Men", MEN)]:
+    s = top[sex][::-1]                                            # largest at the top
+    y = np.arange(len(s))
+    ax.barh(y, s.values, color=color, height=0.7)
+    ax.set_yticks(y, [occ_name(c) for c in s.index], fontsize=8)
+    for yi, v in zip(y, s.values):
+        ax.annotate(f"{v:.1%}", (v, yi), xytext=(4 if ax is axm else -4, 0), textcoords="offset points",
+                    va="center", ha="left" if ax is axm else "right", fontsize=7, color=INK2)
+    ax.xaxis.set_major_formatter(pct)
+    ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
+    ax.set_title(f"Top {TOP_N} occupations for {sex.lower()}, {LATEST_1}",
+                 loc="right" if ax is axw else "left")
+lim = 1.18 * max(top["Women"].max(), top["Men"].max())       # same scale both sides, room for labels
+axw.set_xlim(lim, 0)                    # women's bars grow to the left, labels on the left
+axm.set_xlim(0, lim)
+axm.yaxis.tick_right()                  # men's labels on the right
+axm.spines["right"].set_visible(True); axm.spines["left"].set_visible(False)
+axw.spines["left"].set_visible(False); axw.spines["right"].set_visible(True)
+fig.text(0.5, -0.02, "Share of each sex's full-time year-round workers aged 25-64.",
+         ha="center", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+```
+
+## 1.4 Top Occupations for Women Vs Men in 2024
+
+```{python}
+LATEST = 2024
+TOP_N = 12
+SOC_GROUPS = {
+    "11": "Management", "13": "Business & financial", "15": "Computer & math", "17": "Architecture & engineering",
+    "19": "Science", "21": "Community & social service", "23": "Legal", "25": "Education",
+    "27": "Arts, media & sports", "29": "Healthcare practitioners", "31": "Healthcare support",
+    "33": "Protective service", "35": "Food service", "37": "Cleaning & grounds", "39": "Personal care",
+    "41": "Sales", "43": "Office & admin", "45": "Farming & forestry", "47": "Construction",
+    "49": "Installation & repair", "51": "Production", "53": "Transportation", "55": "Military",
+}
+
+def soc_labels(year):
+    """Occupation names for SOC codes, from the Census PUMS API's value labels."""
+    try:
+        r = requests.get(f"https://api.census.gov/data/{year}/acs/acs1/pums/variables/SOCP.json", timeout=10)
+        r.raise_for_status()
+        items = r.json()["values"]["item"]
+        return {k.strip(): re.sub(r"^[A-Z]{3}-", "", v).strip() for k, v in items.items()}
+    except Exception as e:
+        print(f"Couldn't get occupation names from the Census API ({type(e).__name__}); showing codes.")
+        return {}
+
+labels = soc_labels(LATEST)
+ft_latest = d[(d["year"] == LATEST) & d["ftyr"] & d["occ_code"].notna()].copy()
+ft_latest["occ_code"] = ft_latest["occ_code"].astype(str).str.strip()
+
+def occ_name(code):
+    name = labels.get(code)
+    if name:
+        return name if len(name) <= 45 else name[:43] + "…"
+    return f"{SOC_GROUPS.get(code[:2], 'Other')} ({code})"
+
+top = {}
+for sex in ["Women", "Men"]:
+    g = ft_latest[ft_latest["Sex"] == sex]
+    s = g.groupby("occ_code")["PWGTP"].sum() / g["PWGTP"].sum()
+    top[sex] = s.sort_values(ascending=False).head(TOP_N)
+
+fig, (axw, axm) = plt.subplots(1, 2, figsize=(14, 0.42 * TOP_N + 1.5))
+for ax, sex, color in [(axw, "Women", WOMEN), (axm, "Men", MEN)]:
+    s = top[sex][::-1]                                            # largest at the top
+    y = np.arange(len(s))
+    ax.barh(y, s.values, color=color, height=0.7)
+    ax.set_yticks(y, [occ_name(c) for c in s.index], fontsize=8)
+    for yi, v in zip(y, s.values):
+        ax.annotate(f"{v:.1%}", (v, yi), xytext=(4 if ax is axm else -4, 0), textcoords="offset points",
+                    va="center", ha="left" if ax is axm else "right", fontsize=7, color=INK2)
+    ax.xaxis.set_major_formatter(pct)
+    ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
+    ax.set_title(f"Top {TOP_N} occupations for {sex.lower()}, {LATEST}",
+                 loc="right" if ax is axw else "left")
+lim = 1.18 * max(top["Women"].max(), top["Men"].max())       # same scale both sides, room for labels
+axw.set_xlim(lim, 0)                    # women's bars grow to the left, labels on the left
+axm.set_xlim(0, lim)
+axm.yaxis.tick_right()                  # men's labels on the right
+axm.spines["right"].set_visible(True); axm.spines["left"].set_visible(False)
+axw.spines["left"].set_visible(False); axw.spines["right"].set_visible(True)
+fig.text(0.5, -0.02, "Share of each sex's full-time year-round workers aged 25-64.",
+         ha="center", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+```
+
+
+## 1.5 Median Earning Descrepancies by Occupation and Sex/Race in 2005 vs 2024
+
+```{python}
+# ---- Pay gaps inside each occupation group, by sex and by race: 2005 (top) vs latest year (bottom) ----
+MIN_N = 30          # hide a group in an occupation if fewer people than this are in the sample
+GAP_YEARS = [y for y in (2005, LATEST) if y in d["year"].unique()]
+
+def occ_year(year):
+    o = d[(d["year"] == year) & d["ftyr"] & d["occ_code"].notna()].copy()
+    o["Occupation"] = o["occ_code"].astype(str).str.replace("-", "").str[:2].map(SOC_GROUPS)
+    return o[o["Occupation"].notna() & (o["Occupation"] != "Military")]
+
+def median_table(df, group):
+    g = df.groupby(["Occupation", group])
+    med = g.apply(lambda q: wmedian(q["PERNP_real"], q["PWGTP"])).unstack(group)
+    return med.where(g.size().unstack(group) >= MIN_N)
+
+def dot_plot(ax, table, order, rows, title, colors, legend=True):
+    table = table.reindex(index=rows, columns=[c for c in order if c in table])
+    y = np.arange(len(table))
+    ax.hlines(y, table.min(axis=1), table.max(axis=1), color="#d9d9d9", lw=2, zorder=1)
+    for c in table.columns:
+        ax.scatter(table[c], y, s=40, color=colors[c], edgecolor="white", lw=1, zorder=2, label=c)
+    ax.set_yticks(y, table.index, fontsize=8)
+    ax.xaxis.set_major_formatter(dollars)
+    ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
+    ax.set_title(title)
+    if legend:
+        ax.legend(loc="upper left", bbox_to_anchor=(1, 1), fontsize=8)
+
+RACE_COLORS = dict(zip(RACE_ORDER, PALETTE))
+tables = {yr: {"Sex": median_table(occ_year(yr), "Sex"), "Race": median_table(occ_year(yr), "Race")}
+          for yr in GAP_YEARS}
+# One row order for both years: occupations sorted by pay in the latest year (highest at the top)
+rows = tables[GAP_YEARS[-1]]["Sex"].median(axis=1).sort_values().index
+rows = rows.append(pd.Index([r for r in tables[GAP_YEARS[0]]["Sex"].index if r not in rows]))
+
+fig, axes = plt.subplots(len(GAP_YEARS), 2, figsize=(17, 7 * len(GAP_YEARS)), sharex="col")
+axes = np.atleast_2d(axes)
+for r, yr in enumerate(GAP_YEARS):
+    dot_plot(axes[r, 0], tables[yr]["Sex"], ["Men", "Women"], rows,
+             f"Median earnings by occupation and sex, {yr}", SEX_COLORS, legend=(r == 0))
+    dot_plot(axes[r, 1], tables[yr]["Race"], RACE_ORDER, rows,
+             f"Median earnings by occupation and race, {yr}", RACE_COLORS, legend=(r == 0))
+    for ax in axes[r]:
+        ax.xaxis.set_tick_params(labelbottom=True)
+fig.text(0.01, -0.01, f"Full-time year-round workers 25-64, {BASE_YEAR} dollars. Grey line = gap between the lowest- "
+         f"and highest-paid group. Same occupation order in both years (by {GAP_YEARS[-1]} pay). "
+         f"Groups with fewer than {MIN_N} sampled people are hidden.", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+
+```
+
+## 1.6 Home Ownership Rates Through Time by Race and Age
+
+```{python}
+owners = households[households["TEN"].notna()]
+own = lambda g: np.average(g["TEN"].isin([1, 2]), weights=g["WGTP"])     # 1-2 = owned
+
+fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
+line_chart(axes[0], by_year(owners, own, "Race"), "Share of households that own their home, by race",
+           pct, order=RACE_ORDER)
+line_chart(axes[1], by_year(owners, own, "AgeGroup"), "Share of households that own their home, by age",
+           pct, order=["25-34", "35-44", "45-54", "55-64"])
+fig.tight_layout()
+plt.show()
+```
+
+## 1.7 Effect of Having Children in a Household on Median Income for Men Vs. Women
+
+```{python}
+# HUPAC: 1 = kids under 6 only, 2 = kids 6-17 only, 3 = both, 4 = no kids (household level)
+KIDS = {1: "Kids under 6", 3: "Kids under 6", 2: "Kids 6-17 only", 4: "No kids"}
+fam = d[d["AGEP"].between(25, 44) & (d["PERNP_real"] > 0) & d["HUPAC"].isin(KIDS)].copy()
+fam["Kids"] = fam["HUPAC"].map(KIDS)
+med = fam.groupby(["year", "Sex", "Kids"]).apply(lambda g: wmedian(g["PERNP_real"], g["PWGTP"])).unstack(["Sex", "Kids"])
+ratio = pd.DataFrame({s: med[(s, "Kids under 6")] / med[(s, "No kids")] for s in ["Men", "Women"]})
+
+fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
+line_chart(axes[0], ratio, "Median earnings with kids under 6 ÷ with no kids (ages 25-44)",
+           plt.FuncFormatter(lambda v, _: f"{v:.2f}×"), colors=SEX_COLORS)
+axes[0].axhline(1, color="#999999", lw=1)
+last = med.loc[med.index.max()].unstack("Kids")
+last = last[[c for c in ["No kids", "Kids 6-17 only", "Kids under 6"] if c in last]]
+x = np.arange(len(last.columns))
+for i, s in enumerate(["Men", "Women"]):
+    axes[1].bar(x + (i - 0.5) * 0.38, last.loc[s], width=0.36, color=SEX_COLORS[s], label=s)
+axes[1].set_xticks(x, last.columns)
+axes[1].yaxis.set_major_formatter(dollars)
+axes[1].set_title(f"Median earnings by kids at home, ages 25-44, {med.index.max()}")
+axes[1].legend()
+fig.text(0.01, -0.03, "Kids = children living in the household (not necessarily the person's own). "
+         "Includes part-time workers, so reduced hours are part of the effect.", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+```
+
+# 2. Trends over time: Gaussian processes
+
+Squared-exponential kernel, posterior mean `Ks.T K⁻¹ (y − μ)` and covariance `Kss − Ks.T K⁻¹ Ks`.
+
+```{python}
+def K_fun(x, z, h, a=1.0):
+    """Squared-exponential kernel: a² exp(-(x - z)² / (2h²))."""
+    return a**2 * np.exp(-cdist(np.c_[x], np.c_[z], "sqeuclidean") / (2 * h**2))
+
+def _prep(y, se, tau):
+    m, s = np.mean(y), np.std(y) or 1.0
+    return m, s, (y - m) / s, (se / s) ** 2 + tau**2
+
+def gp_posterior(x, y, se, xs, h, a=1.0, tau=0.0):
+    """Posterior mean and covariance of the smooth curve f at xs (constant prior mean = average of y)."""
+    m, s, yz, nz = _prep(y, se, tau)
+    Ki = np.linalg.inv(K_fun(x, x, h, a) + np.diag(nz))
+    Ks, Kss = K_fun(x, xs, h, a), K_fun(xs, xs, h, a)
+    return m + s * (Ks.T @ Ki @ yz), s**2 * (Kss - Ks.T @ Ki @ Ks)
+
+def log_evidence(x, y, se, h, a, tau):
+    m, s, yz, nz = _prep(y, se, tau)
+    K = K_fun(x, x, h, a) + np.diag(nz)
+    return -0.5 * yz @ np.linalg.solve(K, yz) - 0.5 * np.linalg.slogdet(K)[1]
+
+def best_params(x, y, se, h_grid, a_grid=(0.5, 1, 2), tau_grid=(0, 0.1, 0.2, 0.35, 0.5)):
+    """Bandwidth h, amplitude a and extra noise tau with the highest marginal likelihood."""
+    scores = {(h, a, t): log_evidence(x, y, se, h, a, t) for h in h_grid for a in a_grid for t in tau_grid}
+    return max(scores, key=scores.get)
+
+def loo_z(x, y, se, h, a, tau):
+    """Leave-one-out z-scores (Rasmussen & Williams eq. 5.12): how surprising each point is given the rest."""
+    m, s, yz, nz = _prep(y, se, tau)
+    Ki = np.linalg.inv(K_fun(x, x, h, a) + np.diag(nz))
+    return (Ki @ yz) / np.sqrt(np.diag(Ki))
+
+def sample_paths(mu, cov, n=2000):
+    cov = (cov + cov.T) / 2
+    jitter = 1e-8 * np.mean(np.diag(cov))
+    return rng.multivariate_normal(mu, cov + jitter * np.eye(len(mu)), size=n, method="eigh")
+
+def estimate(df, stat, reps=REPS):
+    """Point estimate and bootstrap standard error of stat(df)."""
+    est = stat(df)
+    boots = [stat(df.iloc[rng.integers(0, len(df), len(df))]) for _ in range(reps)]
+    return est, np.nanstd(boots)
+
+def yearly_series(df, stat, group=None):
+    """Per-year estimate + SE (and per group if given) -> long table."""
+    keys = ["year"] + ([group] if group else [])
+    rows = [(*(k if isinstance(k, tuple) else (k,)), *estimate(g, stat))
+            for k, g in df.groupby(keys, observed=True)]
+    return pd.DataFrame(rows, columns=keys + ["est", "se"])
+
+def fit_trend(t, h_grid=(2, 3, 4, 6, 8, 12)):
+    """Fit a GP to a yearly series t (columns year, est, se). Returns everything needed to plot and summarize."""
+    t = t.dropna()
+    x, y, se = t["year"].to_numpy(float), t["est"].to_numpy(), t["se"].to_numpy()
+    h, a, tau = best_params(x, y, se, h_grid)
+    xs = np.linspace(x.min(), x.max(), 300)
+    mu, cov = gp_posterior(x, y, se, xs, h, a, tau)
+    # change from first to last year, with its standard deviation (joint posterior at the two ends)
+    m2, c2 = gp_posterior(x, y, se, np.array([x.min(), x.max()]), h, a, tau)
+    change, change_sd = m2[1] - m2[0], np.sqrt(max(c2[0, 0] + c2[1, 1] - 2 * c2[0, 1], 0))
+    return dict(x=x, y=y, se=se, xs=xs, mu=mu, sd=np.sqrt(np.clip(np.diag(cov), 0, None)),
+                h=h, tau=tau, z=loo_z(x, y, se, h, a, tau), first=m2[0], last=m2[1],
+                change=change, change_sd=change_sd, years=(int(x.min()), int(x.max())))
+
+def plot_trend(ax, f, color, label=None, show_points=True):
+    ax.fill_between(f["xs"], f["mu"] - 2 * f["sd"], f["mu"] + 2 * f["sd"], color=color, alpha=0.18, lw=0)
+    ax.plot(f["xs"], f["mu"], color=color, lw=2, label=label)
+    if show_points:
+        ax.errorbar(f["x"], f["y"], yerr=2 * f["se"], fmt="o", ms=3.5, color=color, ecolor=color,
+                    elinewidth=1, alpha=0.7, mec="white", mew=0.8)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+
+TRENDS = []          # collects every fitted trend for the summary table in 2.5
+def record(name, f, fmt="{:.3f}"):
+    fmt_one = fmt
+    fmt = type("F", (), {"format": staticmethod(lambda v: fmt_one.format(v).replace("$-", "-$"))})
+    TRENDS.append({"trend": name, "first year": f["years"][0], "value then": fmt.format(f["first"]),
+                   "last year": f["years"][1], "value now": fmt.format(f["last"]),
+                   "change": fmt.format(f["change"]),
+                   "95% interval": f"{fmt.format(f['change'] - 1.96 * f['change_sd'])} to "
+                                   f"{fmt.format(f['change'] + 1.96 * f['change_sd'])}",
+                   "clear change?": "yes" if abs(f["change"]) > 1.96 * f["change_sd"] else "no"})
+```
+
+## 2.1 Unemployment and Median Earnings Trends
+
+```{python}
+Z_FLAG = 2.5
+earners = d[d["PERNP_real"] > 0][["year", "PERNP_real", "PWGTP"]]
+series = {
+    "Unemployment rate, 16+": (yearly_series(lf[["year", "ESR", "PWGTP"]],
+                                             lambda g: np.average(g["ESR"] == 3, weights=g["PWGTP"])), pct, "{:.1%}"),
+    "Median earnings, everyone with earnings": (yearly_series(earners,
+                                             lambda g: wmedian(g["PERNP_real"], g["PWGTP"])), dollars, "${:,.0f}"),
+}
+
+fig, axes = plt.subplots(1, 2, figsize=(14, 4.6))
+flags = []
+for ax, (name, (t, fmt, nfmt)) in zip(axes, series.items()):
+    f = fit_trend(t)
+    plot_trend(ax, f, PALETTE[0])
+    out = np.abs(f["z"]) > Z_FLAG
+    ax.plot(f["x"][out], f["y"][out], "X", ms=9, color=RED, mec="white", mew=1)
+    for xi, yi in zip(f["x"][out], f["y"][out]):
+        ax.annotate(int(xi), (xi, yi), xytext=(5, 5), textcoords="offset points", fontsize=8, color=INK2)
+    ax.set_title(f"{name}\n(h = {f['h']} years, extra noise = {f['tau']} SD)")
+    ax.yaxis.set_major_formatter(fmt)
+    flags += [{"series": name, "year": int(xi), "z": round(zi, 2)} for xi, zi in zip(f["x"][out], f["z"][out])]
+    record(name, f, nfmt)
+fig.text(0.01, -0.03, f"Line = GP posterior mean, band = 95%, dots = ACS estimates ± 2 SE. "
+         f"Red X = year more than {Z_FLAG} SD from what all other years predict.", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+pd.DataFrame(flags, columns=["series", "year", "z"])
+```
+
+## 2.2 How Has the Gender Wage Gap Evolved Through Time? (2005 vs 2015 vs 2024)
+
+```{python}
+# ---- Earnings by age for men and women in 2005, 2015 and 2024 (GP fits), and the gap by age ----
+CURVE_YEARS = [y for y in (2005, 2015, 2024) if y in d["year"].unique()]
+CURVE_COLORS = dict(zip(CURVE_YEARS, [PALETTE[2], PALETTE[3], PALETTE[6]]))
+xs_age = np.linspace(25, 64, 200)
+
+curves = {}
+for yr in CURVE_YEARS:
+    for sex in ["Men", "Women"]:
+        g = d[(d["year"] == yr) & d["ftyr"] & (d["Sex"] == sex)]
+        rows = [(age, *estimate(ga, lambda q: wmedian(q["PERNP_real"], q["PWGTP"])))
+                for age, ga in g.groupby("AGEP") if len(ga) >= 30]
+        t = pd.DataFrame(rows, columns=["age", "est", "se"])
+        x, y, se = t["age"].to_numpy(float), t["est"].to_numpy(), t["se"].to_numpy()
+        h, a, tau = best_params(x, y, se, h_grid=[5, 8, 12, 16, 20])
+        mu, cov = gp_posterior(x, y, se, xs_age, h, a, tau)
+        curves[(yr, sex)] = {"data": t, "mu": mu, "cov": cov}
+
+fig = plt.figure(figsize=(16, 9))
+grid = fig.add_gridspec(2, len(CURVE_YEARS), height_ratios=[1, 1.1])
+top_axes = [fig.add_subplot(grid[0, i]) for i in range(len(CURVE_YEARS))]
+for ax in top_axes[1:]:
+    ax.sharey(top_axes[0])
+
+# Top row: one panel per year, men and women
+for ax, yr in zip(top_axes, CURVE_YEARS):
+    for sex in ["Men", "Women"]:
+        c = curves[(yr, sex)]
+        sd = np.sqrt(np.clip(np.diag(c["cov"]), 0, None))
+        ax.fill_between(xs_age, c["mu"] - 2 * sd, c["mu"] + 2 * sd, color=SEX_COLORS[sex], alpha=0.18, lw=0)
+        ax.plot(xs_age, c["mu"], color=SEX_COLORS[sex], lw=2)
+        ax.plot(c["data"]["age"], c["data"]["est"], "o", ms=3, color=SEX_COLORS[sex], alpha=0.5)
+        ax.annotate(sex, (xs_age[-1], c["mu"][-1]), xytext=(5, 0), textcoords="offset points",
+                    va="center", fontsize=8, color=INK2)
+    ax.set_title(f"Median earnings by age, {yr}")
+    ax.set_xlabel("Age")
+    ax.yaxis.set_major_formatter(dollars)
+
+# Bottom row: women ÷ men by age, all years on one chart (from posterior samples)
+ax = fig.add_subplot(grid[1, :])
+age_gap = {}
+for yr in CURVE_YEARS:
+    ratio = (sample_paths(curves[(yr, "Women")]["mu"], curves[(yr, "Women")]["cov"])
+             / sample_paths(curves[(yr, "Men")]["mu"], curves[(yr, "Men")]["cov"]))
+    lo, mid, hi = np.percentile(ratio, [2.5, 50, 97.5], axis=0)
+    age_gap[yr] = mid
+    ax.fill_between(xs_age, lo, hi, color=CURVE_COLORS[yr], alpha=0.12, lw=0)
+    ax.plot(xs_age, mid, color=CURVE_COLORS[yr], lw=2.5, label=str(yr))
+ax.axhline(1, color="#999999", lw=1)
+ax.set_xlabel("Age")
+ax.yaxis.set_major_formatter(times)
+ax.set_title("Women's median earnings ÷ men's, by age (95% bands): where the gap opens, and how it changed")
+ax.legend(loc="lower right", ncol=len(CURVE_YEARS))
+fig.text(0.01, -0.01, "Full-time year-round workers. Dots = ACS medians at each age; lines = GP posterior mean; "
+         "bands = 95%. 2024 dollars.", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+
+# Gap at a few ages, each year
+pd.DataFrame({yr: {f"ratio at {a}": mid[np.abs(xs_age - a).argmin()] for a in (25, 35, 45, 55, 64)}
+              | {"lowest ratio": mid.min(), "at age": round(xs_age[mid.argmin()])}
+              for yr, mid in age_gap.items()}).round(3)
+
+```
+
+## 2.3 Race Gaps in Household Income Through Time
+
+Median household income of each group ÷ non-Hispanic white households.
+
+```{python}
+hh = households[households["HINCP_real"].notna()][["year", "Race", "HINCP_real", "WGTP"]]
+median_hh = lambda g: wmedian(g["HINCP_real"], g["WGTP"])
+
+fig, ax = plt.subplots(figsize=(12, 5.5))
+for i, grp in enumerate(RACE_ORDER):
+    f = fit_trend(yearly_series(hh[hh["Race"] == grp], median_hh))
+    plot_trend(ax, f, PALETTE[i], label=grp)
+    record(f"Median household income, {grp}", f, "${:,.0f}")
+ax.yaxis.set_major_formatter(dollars)
+ax.set_title("Median household income by householder race: one GP fit per group (95% bands)")
+ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
+fig.text(0.01, -0.02, "Dots = ACS estimates ± 2 SE; lines = GP posterior mean; bands = 95%. 2024 dollars.",
+         fontsize=8, color=INK2)
+plt.show()
+```
+
+# 3. Modeling income with the census (ACS)
+
+**Question:** which characteristics predict a person's earnings, how large is each effect, and how are
+those effects changing over time?
+
+**People:** full-time year-round workers aged 25-64 (so hours worked don't dominate), excluding
+group-quarters residents. **Outcome:** log earnings in 2024 dollars. Everything uses the survey weights.
+
+**Two kinds of model, used together:**
+
+* **Lasso with cross-validation** chooses which predictors matter and ranks them (shuffle importance).
+* **Weighted regression with a fixed baseline person** gives each effect as a **% difference in earnings
+  vs the baseline person**, with a 95% interval. Baseline person: a man, white, HS diploma/GED, aged
+  40-44, office/admin job, never married, no kids, South, born in the US, only English, no disability,
+  private company.
+
+## 3.0 Model setup
+
+```{python}
+from tqdm.auto import tqdm
+
+FT_ONLY = True                    # full-time year-round workers only
+MAX_ROWS = 60_000                 # people per year, for speed (None = everyone)
+OUT_DIR_MODELS = Path("model_results")
+OUT_DIR_MODELS.mkdir(exist_ok=True)
+
+BASELINE = {"Sex": "Men", "Race": "White", "Education": "HS diploma/GED", "Age": "40-44",
+            "Occupation": "Office & admin", "Marital status": "Never married", "Kids at home": "None",
+            "Region": "South", "Born in US": "Yes", "English": "Only English", "Disability": "No",
+            "Employer type": "Private company"}
+REGIONS = {1: "Northeast", 2: "Midwest", 3: "South", 4: "West"}
+STATE_TO_REGION = {s: r for r, states in {
+    "Northeast": [9, 23, 25, 33, 44, 50, 34, 36, 42], "Midwest": [17, 18, 26, 39, 55, 19, 20, 27, 29, 31, 38, 46],
+    "South": [10, 11, 12, 13, 24, 37, 45, 51, 54, 1, 21, 28, 47, 5, 22, 40, 48],
+    "West": [4, 8, 16, 30, 32, 35, 49, 56, 2, 6, 15, 41, 53]}.items() for s in states}
+
+
+def build_year(year):
+    """Predictors (all categorical) and log earnings for one year, coded identically in every year."""
+    want = ["PWGTP", "SEX", "AGEP", "RAC1P", "HISP", "NATIVITY", "SCHL", "MAR", "HUPAC", "REGION", "ST",
+            "ENG", "DIS", "COW", "WKHP", "WKW", "WKWN", "PERNP", "ADJINC", "ADJUST", "occ_code"]
+    f = files[year]
+    a = pd.read_parquet(f, columns=[c for c in want if c in pq.read_schema(f).names])
+    getc = lambda c: a[c] if c in a else pd.Series(np.nan, index=a.index)
+    adj = getc("ADJINC").fillna(getc("ADJUST")).fillna(1_000_000)
+    adj = adj.where(adj >= 100, adj * 1_000_000)
+    a["earn"] = getc("PERNP") * adj / 1e6 * cpi[BASE_YEAR] / cpi[year]
+    keep = a["AGEP"].between(25, 64) & (a["earn"] > 0) & getc("HUPAC").notna()     # HUPAC blank = group quarters
+    if FT_ONLY:
+        wk, wkn = getc("WKW"), getc("WKWN")
+        full = (wkn >= 50) | ((wk >= 50) if year < 2008 else (wk == 1))
+        keep &= (a["WKHP"] >= 35) & full
+    a = a[keep]
+    if MAX_ROWS and len(a) > MAX_ROWS:
+        a = a.sample(MAX_ROWS, random_state=0)
+    getc = lambda c: a[c] if c in a else pd.Series(np.nan, index=a.index)
+
+    edu_cuts = [0, 15, 17, 19, 20, 21, 22, 23, 24] if year >= 2008 else [0, 8, 9, 11, 12, 13, 14, 15, 16]
+    A = pd.DataFrame(index=a.index)
+    A["Sex"] = a["SEX"].map({1: "Men", 2: "Women"})
+    A["Race"] = np.select([a["HISP"] > 1, a["RAC1P"] == 1, a["RAC1P"] == 2, a["RAC1P"] == 6],
+                          ["Hispanic", "White", "Black", "Asian"], default="Other")
+    A["Education"] = pd.cut(a["SCHL"], edu_cuts, labels=["No HS diploma", "HS diploma/GED", "Some college",
+                            "Associate", "Bachelor's", "Master's", "Professional", "Doctorate"]).astype(str)
+    A["Age"] = pd.cut(a["AGEP"], [24, 29, 34, 39, 44, 49, 54, 59, 64],
+                      labels=["25-29", "30-34", "35-39", "40-44", "45-49", "50-54", "55-59", "60-64"]).astype(str)
+    A["Occupation"] = getc("occ_code").astype(str).str.replace("-", "").str[:2].map(SOC_GROUPS)
+    A["Marital status"] = getc("MAR").map({1: "Married", 2: "Widowed", 3: "Divorced", 4: "Separated",
+                                           5: "Never married"})
+    A["Kids at home"] = getc("HUPAC").map({1: "Under 6", 2: "6-17 only", 3: "Under 6", 4: "None"})
+    A["Region"] = getc("REGION").map(REGIONS).fillna(getc("ST").map(STATE_TO_REGION))
+    A["Born in US"] = getc("NATIVITY").map({1: "Yes", 2: "No"})
+    A["English"] = getc("ENG").map({1: "Very well", 2: "Well", 3: "Not well", 4: "Not at all"}).fillna("Only English")
+    A["Disability"] = getc("DIS").map({1: "Yes", 2: "No"})
+    A["Employer type"] = getc("COW").map({1: "Private company", 2: "Nonprofit", 3: "Local government",
+                                          4: "State government", 5: "Federal government", 6: "Self-employed",
+                                          7: "Self-employed (incorporated)", 8: "Unpaid family"})
+    A = A[[c for c in A.columns if A[c].notna().any()]]                  # skip variables missing that year
+    for c in A.columns:
+        A[c] = A[c].fillna("Missing").astype(str)
+    return A, np.log(a["earn"]), a["PWGTP"]
+
+
+def make_model(categorical, numerical, model):
+    """One-hot encode categories (one column for yes/no variables), standardize, then fit `model`."""
+    pre = ColumnTransformer([
+        ("num", Pipeline([("impute", SimpleImputer(strategy="median")), ("scale", StandardScaler())]), numerical),
+        ("cat", Pipeline([("impute", SimpleImputer(strategy="constant", fill_value="Missing")),
+                          ("onehot", OneHotEncoder(handle_unknown="ignore", drop="if_binary",
+                                                   sparse_output=False))]), categorical),
+    ])
+    return Pipeline([("pre", pre), ("scale_all", StandardScaler()), ("model", model)])
+
+
+def pretty(names, cats):
+    """Readable column names: 'cat__Sex_Women' -> 'Sex = Women'; 'num__x' -> 'x'."""
+    out = []
+    for n in names:
+        n = re.sub(r"^(num|cat)__", "", n)
+        c = next((c for c in sorted(cats, key=len, reverse=True) if n.startswith(c + "_")), None)
+        out.append(f"{c} = {n[len(c) + 1:]}" if c else n)
+    return out
+
+
+MIN_CELL = 30          # categories with fewer people than this in a year are folded into the baseline
+
+def effects_wls(A, y, w, year=None):
+    """Weighted least squares with fixed baselines -> % effect and SE for every category vs its baseline."""
+    X = pd.get_dummies(A, prefix_sep=" = ", dtype=float)
+    drop = [c for c in X if c.endswith("= Missing")]
+    for var in A.columns:
+        cols = [c for c in X if c.startswith(f"{var} = ") and c not in drop]
+        if not cols:
+            continue
+        base = f"{var} = {BASELINE.get(var, '')}"
+        if base not in cols:                                  # baseline absent this year: use the most common
+            base = max(cols, key=lambda c: X[c].sum())
+            print(f"  {year}: '{var}' baseline missing, using '{base}' instead")
+        drop.append(base)
+    X = X.drop(columns=drop)
+    X = X.loc[:, X.sum() >= MIN_CELL]
+    X.insert(0, "const", 1.0)
+    wn = (w / w.mean()).to_numpy()
+    Xv, yv = X.to_numpy(), y.to_numpy()
+    XtWX = Xv.T @ (Xv * wn[:, None])
+    if np.linalg.matrix_rank(XtWX) < XtWX.shape[0]:
+        print(f"  {year}: some categories are perfectly redundant; their effects are unreliable")
+    XtWX_inv = np.linalg.pinv(XtWX)
+    beta = XtWX_inv @ (Xv.T @ (wn * yv))
+    resid = yv - Xv @ beta
+    sigma2 = np.sum(wn * resid**2) / (len(yv) - Xv.shape[1])
+    se = np.sqrt(np.clip(np.diag(XtWX_inv), 0, None) * sigma2)
+    return pd.DataFrame({"term": X.columns, "log_effect": beta, "se": se}).query("term != 'const'")
+
+
+def weighted_cv(make, A, y, w, folds=5):
+    """K-fold cross-validated predictions for a weighted fit."""
+    pred = pd.Series(index=y.index, dtype=float)
+    for tr, te in KFold(folds, shuffle=True, random_state=1).split(A):
+        m = make().fit(A.iloc[tr], y.iloc[tr], model__sample_weight=w.iloc[tr])
+        pred.iloc[te] = m.predict(A.iloc[te])
+    return pred
+```
+
+## 3.1 What Best Predicts Income in 2005 vs 2024?
+
+### 2005
+
+```{python}
+MODEL_YEAR = 2005                # change to any year to look at it in depth
+A, y, w = build_year(MODEL_YEAR)
+cat = list(A.columns)
+A_tr, A_te, y_tr, y_te, w_tr, w_te = train_test_split(A, y, w, test_size=0.2, random_state=42)
+
+new_lasso = lambda: make_model(cat, [], LassoCV(cv=KFold(10, shuffle=True, random_state=42),
+                                                random_state=42, max_iter=50_000))
+new_ols = lambda: make_model(cat, [], LinearRegression())
+lasso = new_lasso().fit(A_tr, y_tr, model__sample_weight=w_tr)
+ols = new_ols().fit(A_tr, y_tr, model__sample_weight=w_tr)
+
+results = []
+for name, m, make in [("Lasso (10-fold CV picks the penalty)", lasso, new_lasso), ("Regression (no penalty)", ols, new_ols)]:
+    cv_pred = weighted_cv(make, A_tr, y_tr, w_tr)
+    te_pred = m.predict(A_te)
+    results.append({"model": name,
+                    "5-fold CV R² (log)": r2_score(y_tr, cv_pred, sample_weight=w_tr),
+                    "test R² (log)": r2_score(y_te, te_pred, sample_weight=w_te),
+                    "test median abs. error ($)": wmedian(np.abs(np.exp(te_pred) - np.exp(y_te)), w_te)})
+print(f"ACS {MODEL_YEAR}: {len(A):,} full-time workers 25-64 ({len(A_tr):,} train / {len(A_te):,} test), "
+      f"{len(cat)} predictors")
+pd.DataFrame(results).set_index("model").round(3)
+```
+
+```{python}
+# How cross-validation chose the Lasso penalty
+lm = lasso.named_steps["model"]
+alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
+mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
+```
+
+```{python}
+# Largest Lasso coefficients and shuffle importance
+names = lasso.named_steps["pre"].get_feature_names_out()
+coefs = pd.Series(lm.coef_, index=pretty(names, cat))
+kept = coefs[coefs != 0]
+top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+
+imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
+imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
+axes[0].axvline(0, color="#999999", lw=1)
+axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
+                  "blue = higher earnings, orange = lower")
+axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
+axes[0].tick_params(axis="y", labelsize=7)
+axes[1].barh(imp.index, imp.values, color=PALETTE[0])
+axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
+axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+# Largest Lasso coefficients and shuffle importance
+names = lasso.named_steps["pre"].get_feature_names_out()
+coefs = pd.Series(lm.coef_, index=pretty(names, cat))
+kept = coefs[coefs != 0]
+top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+
+imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
+imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
+axes[0].axvline(0, color="#999999", lw=1)
+axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
+                  "blue = higher earnings, orange = lower")
+axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
+axes[0].tick_params(axis="y", labelsize=7)
+axes[1].barh(imp.index, imp.values, color=PALETTE[0])
+axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
+axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+
+
+## 3.2 Baseline Model
+
+```{python}
+# Regression: every effect as a % difference vs the baseline person, with 95% intervals
+eff = effects_wls(A, y, w, MODEL_YEAR)
+eff["variable"] = eff["term"].str.split(" = ").str[0]
+eff["pct"] = np.exp(eff["log_effect"]) - 1
+eff["lo"] = np.exp(eff["log_effect"] - 1.96 * eff["se"]) - 1
+eff["hi"] = np.exp(eff["log_effect"] + 1.96 * eff["se"]) - 1
+eff = eff.sort_values(["variable", "pct"])
+
+order = [v for v in cat if v in set(eff["variable"])]
+fig, ax = plt.subplots(figsize=(11, 0.24 * len(eff) + 2))
+ypos, ylabels, yy = [], [], 0
+for i, v in enumerate(order):
+    rows = eff[eff["variable"] == v]
+    for _, r in rows.iterrows():
+        ypos.append(yy); ylabels.append(r["term"])
+        color = PALETTE[0] if r["pct"] > 0 else PALETTE[1]
+        ax.plot([r["lo"], r["hi"]], [yy, yy], color=color, lw=2, alpha=0.5)
+        ax.plot(r["pct"], yy, "o", ms=5, color=color, mec="white", mew=0.8)
+        yy += 1
+    yy += 0.8                                                    # gap between variables
+ax.axvline(0, color="#999999", lw=1)
+ax.set_yticks(ypos, ylabels, fontsize=7)
+ax.invert_yaxis()
+ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:+.0%}"))
+ax.grid(axis="x", color=GRID); ax.grid(axis="y", visible=False)
+ax.set_title(f"ACS {MODEL_YEAR}: earnings vs the baseline person, holding everything else fixed (95% intervals)")
+fig.text(0.01, -0.01, "Baseline: man, white, HS diploma/GED, 40-44, office/admin, never married, no kids, South, "
+         "born in US, only English, no disability, private company.", fontsize=8, color=INK2)
+plt.show()
+
+(eff.assign(**{"effect": eff["pct"].map("{:+.1%}".format),
+               "95% interval": eff["lo"].map("{:+.1%}".format) + " to " + eff["hi"].map("{:+.1%}".format)})
+    .set_index("term")[["effect", "95% interval"]])
+```
+
+## 3.3 How the Predictors Change 2005-2024
+
+Same model, same variables and same kind of people every year.
+
+```{python}
+lasso_rows, imp_rows, eff_rows, fit_rows = [], [], [], []
+for year in tqdm(sorted(files), desc="Fitting each year"):
+    A_y, y_y, w_y = build_year(year)
+    cat_y = list(A_y.columns)
+    A_tr_y, A_te_y, y_tr_y, y_te_y, w_tr_y, w_te_y = train_test_split(A_y, y_y, w_y, test_size=0.2, random_state=42)
+    m = make_model(cat_y, [], LassoCV(cv=KFold(5, shuffle=True, random_state=42), random_state=42, max_iter=20_000))
+    m.fit(A_tr_y, y_tr_y, model__sample_weight=w_tr_y)
+
+    c = pd.Series(m.named_steps["model"].coef_, index=pretty(m.named_steps["pre"].get_feature_names_out(), cat_y))
+    lasso_rows += [{"year": year, "term": t, "coef": v} for t, v in c.items()]
+    pi = permutation_importance(m, A_te_y, y_te_y, sample_weight=w_te_y, n_repeats=3, random_state=0, scoring="r2")
+    imp_rows += [{"year": year, "variable": v, "importance": mu, "sd": sd}
+                 for v, mu, sd in zip(A_te_y.columns, pi.importances_mean, pi.importances_std)]
+    e = effects_wls(A_y, y_y, w_y, year)
+    e["year"] = year
+    eff_rows.append(e)
+    fit_rows.append({"year": year, "n": len(A_y),
+                     "test R² (log)": r2_score(y_te_y, m.predict(A_te_y), sample_weight=w_te_y),
+                     "Lasso penalty": m.named_steps["model"].alpha_,
+                     "columns kept": int(np.sum(m.named_steps["model"].coef_ != 0))})
+
+lasso_by_year = pd.DataFrame(lasso_rows).pivot(index="term", columns="year", values="coef")
+importance_by_year = pd.DataFrame(imp_rows)
+effects_by_year = pd.concat(eff_rows, ignore_index=True)
+fit_by_year = pd.DataFrame(fit_rows).set_index("year")
+
+lasso_by_year.to_csv(OUT_DIR_MODELS / "acs_lasso_coefs_by_year.csv")
+importance_by_year.to_csv(OUT_DIR_MODELS / "acs_importance_by_year.csv", index=False)
+effects_by_year.to_csv(OUT_DIR_MODELS / "acs_effects_by_year.csv", index=False)
+fit_by_year.to_csv(OUT_DIR_MODELS / "acs_model_fit_by_year.csv")
+print("Saved to", OUT_DIR_MODELS.resolve())
+fit_by_year.round(3)
+```
+
+```{python}
+# Which predictors matter most each year? (number = rank that year)
+imp_wide = importance_by_year.pivot(index="variable", columns="year", values="importance")
+imp_wide = imp_wide.loc[imp_wide.mean(axis=1).sort_values(ascending=False).index]
+ranks = imp_wide.rank(ascending=False, method="min").astype("Int64")
+
+fig, ax = plt.subplots(figsize=(14, 0.45 * len(imp_wide) + 1.5))
+im = ax.imshow(imp_wide.clip(lower=0), aspect="auto", cmap="Blues")
+for i in range(imp_wide.shape[0]):
+    for j in range(imp_wide.shape[1]):
+        v = imp_wide.iat[i, j]
+        if pd.notna(v):
+            ax.text(j, i, int(ranks.iat[i, j]), ha="center", va="center", fontsize=7,
+                    color="white" if v > imp_wide.max().max() * 0.55 else INK)
+ax.set_yticks(range(len(imp_wide)), imp_wide.index, fontsize=8)
+ax.set_xticks(range(imp_wide.shape[1]), imp_wide.columns, fontsize=8, rotation=90)
+ax.grid(False)
+ax.set_title("Importance of each predictor by year (drop in test R² when shuffled); number = rank that year")
+fig.colorbar(im, ax=ax, shrink=0.7, label="drop in R²")
+plt.show()
+```
+
+## 3.4 Which predictors matter most each year?
+
+### 2005
+```{python}
+MODEL_YEAR = 2005                # change to any year to look at it in depth
+A, y, w = build_year(MODEL_YEAR)
+cat = list(A.columns)
+A_tr, A_te, y_tr, y_te, w_tr, w_te = train_test_split(A, y, w, test_size=0.2, random_state=42)
+
+new_lasso = lambda: make_model(cat, [], LassoCV(cv=KFold(10, shuffle=True, random_state=42),
+                                                random_state=42, max_iter=50_000))
+new_ols = lambda: make_model(cat, [], LinearRegression())
+lasso = new_lasso().fit(A_tr, y_tr, model__sample_weight=w_tr)
+ols = new_ols().fit(A_tr, y_tr, model__sample_weight=w_tr)
+
+results = []
+for name, m, make in [("Lasso (10-fold CV picks the penalty)", lasso, new_lasso), ("Regression (no penalty)", ols, new_ols)]:
+    cv_pred = weighted_cv(make, A_tr, y_tr, w_tr)
+    te_pred = m.predict(A_te)
+    results.append({"model": name,
+                    "5-fold CV R² (log)": r2_score(y_tr, cv_pred, sample_weight=w_tr),
+                    "test R² (log)": r2_score(y_te, te_pred, sample_weight=w_te),
+                    "test median abs. error ($)": wmedian(np.abs(np.exp(te_pred) - np.exp(y_te)), w_te)})
+print(f"ACS {MODEL_YEAR}: {len(A):,} full-time workers 25-64 ({len(A_tr):,} train / {len(A_te):,} test), "
+      f"{len(cat)} predictors")
+pd.DataFrame(results).set_index("model").round(3)
+```
+
+```{python}
+# How cross-validation chose the Lasso penalty
+lm = lasso.named_steps["model"]
+alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
+mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
+```
+
+```{python}
+# Largest Lasso coefficients and shuffle importance
+names = lasso.named_steps["pre"].get_feature_names_out()
+coefs = pd.Series(lm.coef_, index=pretty(names, cat))
+kept = coefs[coefs != 0]
+top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+
+imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
+imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
+axes[0].axvline(0, color="#999999", lw=1)
+axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
+                  "blue = higher earnings, orange = lower")
+axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
+axes[0].tick_params(axis="y", labelsize=7)
+axes[1].barh(imp.index, imp.values, color=PALETTE[0])
+axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
+axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+# Largest Lasso coefficients and shuffle importance
+names = lasso.named_steps["pre"].get_feature_names_out()
+coefs = pd.Series(lm.coef_, index=pretty(names, cat))
+kept = coefs[coefs != 0]
+top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+
+imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
+imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
+axes[0].axvline(0, color="#999999", lw=1)
+axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
+                  "blue = higher earnings, orange = lower")
+axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
+axes[0].tick_params(axis="y", labelsize=7)
+axes[1].barh(imp.index, imp.values, color=PALETTE[0])
+axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
+axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+### 2024
+```{python}
+MODEL_YEAR = LATEST                # change to any year to look at it in depth
+A, y, w = build_year(MODEL_YEAR)
+cat = list(A.columns)
+A_tr, A_te, y_tr, y_te, w_tr, w_te = train_test_split(A, y, w, test_size=0.2, random_state=42)
+
+new_lasso = lambda: make_model(cat, [], LassoCV(cv=KFold(10, shuffle=True, random_state=42),
+                                                random_state=42, max_iter=50_000))
+new_ols = lambda: make_model(cat, [], LinearRegression())
+lasso = new_lasso().fit(A_tr, y_tr, model__sample_weight=w_tr)
+ols = new_ols().fit(A_tr, y_tr, model__sample_weight=w_tr)
+
+results = []
+for name, m, make in [("Lasso (10-fold CV picks the penalty)", lasso, new_lasso), ("Regression (no penalty)", ols, new_ols)]:
+    cv_pred = weighted_cv(make, A_tr, y_tr, w_tr)
+    te_pred = m.predict(A_te)
+    results.append({"model": name,
+                    "5-fold CV R² (log)": r2_score(y_tr, cv_pred, sample_weight=w_tr),
+                    "test R² (log)": r2_score(y_te, te_pred, sample_weight=w_te),
+                    "test median abs. error ($)": wmedian(np.abs(np.exp(te_pred) - np.exp(y_te)), w_te)})
+print(f"ACS {MODEL_YEAR}: {len(A):,} full-time workers 25-64 ({len(A_tr):,} train / {len(A_te):,} test), "
+      f"{len(cat)} predictors")
+pd.DataFrame(results).set_index("model").round(3)
+```
+
+```{python}
+# How cross-validation chose the Lasso penalty
+lm = lasso.named_steps["model"]
+alphas, mse = lm.alphas_, lm.mse_path_.mean(axis=1)
+mse_sd = lm.mse_path_.std(axis=1) / np.sqrt(lm.mse_path_.shape[1])
+```
+
+```{python}
+# Largest Lasso coefficients and shuffle importance
+names = lasso.named_steps["pre"].get_feature_names_out()
+coefs = pd.Series(lm.coef_, index=pretty(names, cat))
+kept = coefs[coefs != 0]
+top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+
+imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
+imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
+axes[0].axvline(0, color="#999999", lw=1)
+axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
+                  "blue = higher earnings, orange = lower")
+axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
+axes[0].tick_params(axis="y", labelsize=7)
+axes[1].barh(imp.index, imp.values, color=PALETTE[0])
+axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
+axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+# Largest Lasso coefficients and shuffle importance
+names = lasso.named_steps["pre"].get_feature_names_out()
+coefs = pd.Series(lm.coef_, index=pretty(names, cat))
+kept = coefs[coefs != 0]
+top = kept.reindex(kept.abs().sort_values(ascending=False).index).head(20)[::-1]
+
+imp = permutation_importance(lasso, A_te, y_te, sample_weight=w_te, n_repeats=5, random_state=0, scoring="r2")
+imp = pd.Series(imp.importances_mean, index=A_te.columns).sort_values()
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+axes[0].barh(top.index, top.values, color=[PALETTE[0] if v > 0 else PALETTE[1] for v in top.values])
+axes[0].axvline(0, color="#999999", lw=1)
+axes[0].set_title(f"ACS {MODEL_YEAR}: largest Lasso coefficients (log earnings per 1 SD)\n"
+                  "blue = higher earnings, orange = lower")
+axes[0].grid(axis="x", color=GRID); axes[0].grid(axis="y", visible=False)
+axes[0].tick_params(axis="y", labelsize=7)
+axes[1].barh(imp.index, imp.values, color=PALETTE[0])
+axes[1].set_title(f"ACS {MODEL_YEAR}: drop in test R² when each predictor is shuffled")
+axes[1].grid(axis="x", color=GRID); axes[1].grid(axis="y", visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+
+## 3.5 Where the effects are heading: Gaussian process trends and forecasts
+
+A GP with a straight-line mean (the line carries the trend forward; the GP captures the wiggles around it),
+fitted to each yearly effect with its standard error. Forecasts assume the recent trend continues, so treat
+them as "if nothing changes" scenarios.
+
+```{python}
+FORECAST_TO = 2030
+GP_ON = "effects"                      # "effects" (% vs baseline, recommended) or "lasso" (standardized Lasso coefs)
+TERMS = ["Sex = Women", "Education = Bachelor's", "Education = Master's", "Race = Black", "Race = Hispanic",
+         "Occupation = Computer & math", "Occupation = Management", "Marital status = Married",
+         "Kids at home = Under 6"]
+
+def gp_extrapolate(x, y, se, xs, h_grid=(3, 4, 6, 8, 12)):
+    """GP with a weighted straight-line mean. Band includes the uncertainty of the line itself."""
+    wts = 1 / np.maximum(se, 1e-6) ** 2
+    Xl = np.c_[np.ones_like(x), x - x.mean()]
+    cov_line = np.linalg.inv(Xl.T @ (Xl * wts[:, None]))
+    coef = cov_line @ Xl.T @ (wts * y)
+    resid = y - Xl @ coef
+    cov_line = cov_line * max(np.sum(wts * resid**2) / max(len(y) - 2, 1), 1.0)   # inflate if scatter > SE
+    h, a, tau = best_params(x, resid, se, h_grid)
+    mu_r, cov_r = gp_posterior(x, resid, se, xs, h, a, tau)
+    Xs = np.c_[np.ones_like(xs), xs - x.mean()]
+    return Xs @ coef + mu_r, np.sqrt(np.clip(np.diag(cov_r), 0, None) + np.einsum("ij,jk,ik->i", Xs, cov_line, Xs))
+
+if GP_ON == "effects":
+    src = effects_by_year.pivot(index="term", columns="year", values="log_effect")
+    src_se = effects_by_year.pivot(index="term", columns="year", values="se")
+    to_display = lambda v: np.exp(v) - 1                       # log points -> % difference
+    yfmt = plt.FuncFormatter(lambda v, _: f"{v:+.0%}")
+else:
+    src, src_se = lasso_by_year, lasso_by_year * 0
+    to_display = lambda v: v
+    yfmt = plt.FuncFormatter(lambda v, _: f"{v:+.2f}")
+
+terms = [t for t in TERMS if t in src.index]
+nrow = int(np.ceil(len(terms) / 3))
+fig, axes = plt.subplots(nrow, 3, figsize=(15, 3.6 * nrow), sharex=True)
+axes = np.atleast_1d(axes).ravel()
+forecast_rows = []
+for ax, term in zip(axes, terms):
+    s = src.loc[term].dropna()
+    se = src_se.loc[term].reindex(s.index)
+    ok = se.notna() & np.isfinite(s)
+    s, se = s[ok], se[ok]
+    x, y_ = s.index.to_numpy(float), s.to_numpy()
+    xs = np.linspace(x.min(), FORECAST_TO, 300)
+    mean, sd = gp_extrapolate(x, y_, se.to_numpy(), xs)
+    past, fut = xs <= x.max(), xs >= x.max()
+    ax.fill_between(xs, to_display(mean - 2 * sd), to_display(mean + 2 * sd), color=PALETTE[0], alpha=0.15, lw=0)
+    ax.plot(xs[past], to_display(mean[past]), color=PALETTE[0], lw=2)
+    ax.plot(xs[fut], to_display(mean[fut]), color=PALETTE[0], lw=2, ls="--")
+    ax.errorbar(x, to_display(y_), yerr=[to_display(y_) - to_display(y_ - 2 * se), to_display(y_ + 2 * se) - to_display(y_)],
+                fmt="o", ms=3.5, color=PALETTE[0], ecolor="#9dc8f7", elinewidth=1, mec="white", mew=0.8)
+    ax.axhline(0, color="#999999", lw=1)
+    ax.axvline(x.max(), color="#cccccc", lw=1, ls=":")
+    ax.set_title(term, fontsize=10)
+    ax.yaxis.set_major_formatter(yfmt)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    i_last = np.abs(xs - x.max()).argmin()
+    forecast_rows.append({"term": term, f"{int(x.min())}": to_display(y_[0]),
+                          f"{int(x.max())} (GP)": to_display(mean[i_last]),
+                          f"{FORECAST_TO} forecast": to_display(mean[-1]),
+                          f"{FORECAST_TO} 95% range": f"{to_display(mean[-1] - 2 * sd[-1]):+.1%} to "
+                                                      f"{to_display(mean[-1] + 2 * sd[-1]):+.1%}"})
+for ax in axes[len(terms):]:
+    ax.set_visible(False)
+fig.suptitle(f"Effect on earnings vs the baseline person, by year, with GP trend and forecast to {FORECAST_TO} "
+             "(dashed)", x=0.01, ha="left", fontsize=11, color=INK)
+fig.text(0.01, -0.01, "Dots = yearly estimate ± 2 SE (full-time year-round workers 25-64, all other variables held "
+         "fixed). Band = 95%. Forecast assumes the trend continues.", fontsize=8, color=INK2)
+fig.tight_layout()
+plt.show()
+
+forecast_table = pd.DataFrame(forecast_rows).set_index("term")
+forecast_table.to_csv(OUT_DIR_MODELS / f"acs_effect_forecasts_{FORECAST_TO}.csv")
+forecast_table.apply(lambda c: c.map(lambda v: f"{v:+.1%}" if isinstance(v, float) else v))
+```
+
+**Caveats**
+
+* Standard errors treat the sample as simple random; the ACS replicate weights would give somewhat wider intervals.
+* "Kids at home" counts any children in the household, not necessarily the person's own.
+* Forecasts extend the 2005-2024 trend; they can't anticipate shocks or policy changes.
